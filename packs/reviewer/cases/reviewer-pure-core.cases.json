@@ -23,6 +23,10 @@
     {
       "path": "poster/src/check-policy.ts",
       "content": "export const rule = process.env.REVIEWER_CHECK_RULE ?? \"no-new\";\n"
+    },
+    {
+      "path": "poster/src/task-config.ts",
+      "content": "import { readFileSync } from \"node:fs\";\nexport const taskFile = readFileSync(\".github/release-prep.md\", \"utf8\");\n"
     }
   ],
   "passed": [
@@ -41,6 +45,10 @@
     {
       "path": "poster/src/settings.ts",
       "content": "import { appendFileSync } from \"node:fs\";\nconst file = process.env.GITHUB_OUTPUT;\n"
+    },
+    {
+      "path": "poster/src/task-config.ts",
+      "content": "export interface TaskConfig { skill: string }\nexport function parseTaskConfig(markdown: string): TaskConfig { return { skill: markdown.trim() }; }\n"
     }
   ]
 }

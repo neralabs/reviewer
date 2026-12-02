@@ -1,7 +1,7 @@
 {
   "format": "rerail.policy/v1",
   "id": "reviewer-pure-core",
-  "revision": 1,
+  "revision": 2,
   "mode": "steer",
   "description": "Keep the poster's decision modules pure, with no file, process, network or environment access; the commands do the I/O and pass the data in.",
   "scope": {
@@ -15,7 +15,8 @@
       "poster/src/render.ts",
       "poster/src/review-config.ts",
       "poster/src/gate.ts",
-      "poster/src/check-policy.ts"
+      "poster/src/check-policy.ts",
+      "poster/src/task-config.ts"
     ],
     "exclude": []
   },
