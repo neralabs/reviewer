@@ -27,6 +27,10 @@
     {
       "path": "poster/src/task-config.ts",
       "content": "import { readFileSync } from \"node:fs\";\nexport const taskFile = readFileSync(\".github/release-prep.md\", \"utf8\");\n"
+    },
+    {
+      "path": "poster/src/task-paths.ts",
+      "content": "import { lstatSync } from \"node:fs\";\nexport const isLink = (path: string) => lstatSync(path).isSymbolicLink();\n"
     }
   ],
   "passed": [
@@ -49,6 +53,10 @@
     {
       "path": "poster/src/task-config.ts",
       "content": "export interface TaskConfig { skill: string }\nexport function parseTaskConfig(markdown: string): TaskConfig { return { skill: markdown.trim() }; }\n"
+    },
+    {
+      "path": "poster/src/task-paths.ts",
+      "content": "import { posix } from \"node:path\";\nexport const editablePath = (path: string, pattern: string) => posix.matchesGlob(path, pattern);\n"
     }
   ]
 }
