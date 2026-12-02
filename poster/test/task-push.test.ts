@@ -247,6 +247,7 @@ test("refuses a head by someone else (base rule): the comment says so, nothing i
   assert.equal(result.kept, null);
   const { text } = commentOf(github);
   assert.match(text, /someone else/);
+  assert.match(text, /^Earlier\.$/m);
   // The previous run's state and digest stay, so the next run starts from where that one left off.
   assert.equal(readMarker(text, "release-prep", "through"), "f".repeat(40));
   assert.equal(readMarker(text, "release-prep", "digest"), "d".repeat(64));
@@ -462,6 +463,6 @@ test("a long status is cut in the comment but kept whole, as the digest reads it
   assert.equal(readFileSync(join(result.keptDir, "status.md"), "utf8"), status);
   const { text } = commentOf(github);
   assert.ok(text.length < 61_000);
-  assert.match(text, /cut at 60000 characters/);
+  assert.match(text, /The status was cut to fit the comment\./);
   assert.equal(readMarker(text, "release-prep", "digest"), digest(kept, status));
 });

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { parseTaskConfig } from "../src/task-config.ts";
-import { commentBody, commitSubject, digest, isTaskComment, mergedState, parseTaskPlan, readMarker } from "../src/task-state.ts";
+import { commentBody, commitSubject, digest, isTaskComment, mergedState, parseTaskPlan, readMarker, shownText } from "../src/task-state.ts";
 import { RELEASE_PREP, taskMarkdown } from "./task-fixture.ts";
 
 const config = parseTaskConfig(taskMarkdown(RELEASE_PREP));
@@ -87,4 +87,33 @@ test("a marker the status text holds is never read, and the status cannot ping a
   assert.equal(readMarker(text, "release-prep", "through"), null);
   assert.doesNotMatch(text, /(^|\s)@someone/);
   assert.ok(!isTaskComment("<!-- release-prep-through: x -->", "release-prep"));
+});
+
+test("commentBody stays within 60,000 characters, cutting status, notes and push lines but never a marker", () => {
+  const push = Array.from({ length: 200 }, (_, index) => `\`docs/${"p".repeat(90)}-${index}.md\` is not a path this task edits`);
+  // Sanitizing makes each "<" four characters, so the cut is measured after it.
+  const text = body({ status: "<".repeat(70_000), notes: ["n".repeat(20_000)], push });
+  assert.ok(text.length <= 60_000, String(text.length));
+  assert.equal(text.split("\n")[0], "<!-- release-prep -->");
+  assert.equal(readMarker(text, "release-prep", "through"), sha);
+  assert.equal(readMarker(text, "release-prep", "digest"), "d".repeat(64));
+  assert.ok(text.trimEnd().endsWith("<!-- release-prep-run: 123 -->"));
+  assert.match(text, /The status was cut to fit the comment\./);
+  assert.match(text, /- \d+ more lines like these were left out/);
+  assert.match(text, /### Push\n\n- `docs\/p+-0\.md`/);
+});
+
+test("commentBody closes a code block its cut leaves open", () => {
+  const text = body({ status: `Before.\n\n\`\`\`\n${"line\n".repeat(20_000)}\`\`\`\n` });
+  assert.equal((text.match(/^ {0,3}```/gm) ?? []).length % 2, 0);
+  assert.match(text, /The status was cut to fit the comment\./);
+});
+
+test("shownText: what a task comment shows before its push section and markers", () => {
+  assert.equal(shownText(body({ notes: ["- A note."], push: ["A refusal."] }), "release-prep"), "Checked 2 pull requests.\n\n- A note.");
+  assert.equal(shownText(body(), "release-prep"), "Checked 2 pull requests.");
+  assert.equal(shownText("", "release-prep"), "");
+  // Shown again, it is the same text: sanitizing it twice changes nothing.
+  const once = body({ status: "@someone <b> ![x](y) `a` <!-- x -->" });
+  assert.equal(shownText(body({ status: shownText(once, "release-prep") }), "release-prep"), shownText(once, "release-prep"));
 });

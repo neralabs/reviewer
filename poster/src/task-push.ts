@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { fileAt, GitHub, type RepoRef } from "./github.ts";
 import { parseTaskConfig, type TaskConfig } from "./task-config.ts";
 import { type BaseTree, baseOf, type CommitInfo, leaseRejected, movedHeadAfterLease, type PushSet, pushSetRefusals, readPushSet } from "./task-pushset.ts";
-import { commentBody, commitSubject, digest, isTaskComment, mergedState, readMarker } from "./task-state.ts";
+import { commentBody, commitSubject, digest, isTaskComment, mergedState, readMarker, shownText } from "./task-state.ts";
 import { appendSummary, requireEnv, type Settings, setOutputs } from "./settings.ts";
 
 export type PushOutcome = "pushed" | "unchanged" | "moved" | "foreign" | "other-pull" | "older-run" | "comment-only" | "nothing";
@@ -87,7 +87,6 @@ export interface PushInput {
 
 const MOVED = "The branch moved during this run, so nothing was pushed; the next run applies the kept edits again.";
 const FOREIGN = "A commit by someone else is on top of the base commit, so nothing was pushed or kept; the next run tries again.";
-const STATUS_LIMIT = 60_000;
 
 interface Comment {
   id: number;
@@ -99,9 +98,7 @@ interface Comment {
 interface AgentRun {
   state: Record<string, string>;
   notes: string[];
-  /** status.md whole, as kept and digested, and as the comment shows it: cut at 60,000 characters. */
   status: string;
-  shown: string;
   kept: string;
   digest: string;
   set: PushSet | Error;
@@ -126,14 +123,13 @@ function readAgentRun(input: PushInput, config: TaskConfig, planState: Record<st
   const keptValue = parsedJson(kept, "kept.json");
   if (!Array.isArray(keptValue)) throw new Error("kept.json must be a JSON array");
   const status = readFileSync(join(input.agentDir, "status.md"), "utf8");
-  const shown = status.length > STATUS_LIMIT ? `${status.slice(0, STATUS_LIMIT)}\n\n(The status was cut at ${STATUS_LIMIT} characters.)` : status;
   let set: PushSet | Error;
   try {
     set = readPushSet(readFileSync(join(input.agentDir, "push.json"), "utf8"));
   } catch (error) {
     set = error as Error;
   }
-  return { state, notes, status, shown, kept, digest: digest(keptValue, status), set, subject: commitSubject(config.commit.subject, state) };
+  return { state, notes, status, kept, digest: digest(keptValue, status), set, subject: commitSubject(config.commit.subject, state) };
 }
 
 /** The git calls the push makes in its clone. */
@@ -221,7 +217,7 @@ export async function taskPush(deps: PushDeps, input: PushInput): Promise<PushOu
     return "comment-only";
   }
   if (agent.set instanceof Error) {
-    await upsert(body({ status: agent.shown, notes: agent.notes, push: [`The push set was malformed, so nothing was pushed or kept: ${agent.set.message}`], state: previousState, digest: previousDigest }));
+    await upsert(body({ status: agent.status, notes: agent.notes, push: [`The push set was malformed, so nothing was pushed or kept: ${agent.set.message}`], state: previousState, digest: previousDigest }));
     return "comment-only";
   }
 
@@ -232,7 +228,7 @@ export async function taskPush(deps: PushDeps, input: PushInput): Promise<PushOu
   };
   const finish = async (outcome: PushOutcome, push: string[]) => {
     keep();
-    await upsert(body({ status: agent.shown, notes: agent.notes, push, state: agent.state, digest: agent.digest }));
+    await upsert(body({ status: agent.status, notes: agent.notes, push, state: agent.state, digest: agent.digest }));
     return outcome;
   };
 
@@ -242,7 +238,7 @@ export async function taskPush(deps: PushDeps, input: PushInput): Promise<PushOu
   const head = git.ok(["rev-parse", "refs/remotes/origin/target"]).trim();
   const base = baseOf({ head, commit: git.commit, baseAuthor: config.target.baseAuthor, bot: deps.botLogin });
   if (base === null) {
-    await upsert(body({ status: "", notes: [], push: [FOREIGN], state: previousState, digest: previousDigest }));
+    await upsert(body({ status: shownText(previousBody, marker), notes: [], push: [FOREIGN], state: previousState, digest: previousDigest }));
     return "foreign";
   }
   if (head !== input.head || agent.set.base !== base) return finish("moved", [MOVED]);

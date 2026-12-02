@@ -88,9 +88,38 @@ export function readMarker(body: string, marker: string, name: string): string |
 /** Whether `body` is a task's comment: its first line is the header `<!-- <marker> -->`. */
 export const isTaskComment = (body: string, marker: string): boolean => body.split("\n", 1)[0] === `<!-- ${marker} -->`;
 
+/** The comment's whole length, under GitHub's 65,536, and the shares of it the push lines and the notes may take. */
+const BODY_LIMIT = 60_000;
+const PUSH_LIMIT = 12_000;
+const NOTES_LIMIT = 8_000;
+const CUT_NOTE = "(The status was cut to fit the comment.)";
+
+/** `lines` from the first while they fit in `limit` characters, with a last line counting the rest. */
+function within(lines: string[], limit: number): string[] {
+  const fit: string[] = [];
+  for (const line of lines) {
+    if ([...fit, line].join("\n").length > limit) return [...fit, `- ${lines.length - fit.length} more lines like these were left out`];
+    fit.push(line);
+  }
+  return fit;
+}
+
+/** `text` with a code block it leaves open closed. */
+const closedFences = (text: string) => ((text.match(/^ {0,3}```/gm) ?? []).length % 2 === 1 ? `${text.trimEnd()}\n\`\`\`` : text);
+
+/** `text` cut to fit `length` characters with `note` after it, at a line end where it can, its code blocks closed. */
+function cut(text: string, length: number, note: string): string {
+  if (text.length <= length) return text;
+  const kept = text.slice(0, Math.max(0, length - note.length - 8));
+  const end = kept.lastIndexOf("\n");
+  return `${closedFences(end > 0 ? kept.slice(0, end) : kept)}\n\n${note}`;
+}
+
 /**
  * The task comment: the header, the status text, the notes, a `### Push` section when `push` has lines, then the
- * state markers (an empty value has none), the digest (none when null) and the id of the run that wrote it.
+ * state markers (an empty value has none), the digest (none when null) and the id of the run that wrote it. The
+ * status, notes and push lines are the model's or quote it, so each is sanitized, then cut so the whole stays within
+ * 60,000 characters; the header and the markers are never cut.
  */
 export function commentBody(args: { marker: string; status: string; notes: string[]; push: string[]; state: Record<string, string>; digest: string | null; runId: string }): string {
   const { marker, status, notes, push, state, runId } = args;
@@ -98,12 +127,26 @@ export function commentBody(args: { marker: string; status: string; notes: strin
     ...Object.entries(state).filter(([, value]) => value !== "").map(([name, value]) => markerLine(marker, name, value)),
     ...(args.digest === null ? [] : [markerLine(marker, "digest", args.digest)]),
     markerLine(marker, "run", runId),
-  ];
-  const parts = [
-    `<!-- ${marker} -->\n${sanitizeModelText(status.trimEnd())}`,
-    ...(notes.length === 0 ? [] : [sanitizeModelText(notes.join("\n"))]),
-    ...(push.length === 0 ? [] : [`### Push\n\n${sanitizeModelText(push.map((line) => `- ${line}`).join("\n"))}`]),
-    markers.join("\n"),
-  ];
+  ].join("\n");
+  const header = `<!-- ${marker} -->`;
+  const pushText = push.length === 0 ? "" : `### Push\n\n${within(push.map((line) => `- ${sanitizeModelText(line).replace(/\n/g, " ")}`), PUSH_LIMIT).join("\n")}`;
+  const notesText = notes.length === 0 ? "" : cut(sanitizeModelText(notes.join("\n")), NOTES_LIMIT, "(The notes were cut to fit the comment.)");
+  const room = BODY_LIMIT - [header, notesText, pushText, markers].join("\n\n\n\n").length;
+  const statusText = cut(sanitizeModelText(status.trimEnd()), room, CUT_NOTE);
+  const parts = [`${header}\n${statusText}`, ...[notesText, pushText].filter((part) => part !== ""), markers];
   return `${parts.join("\n\n")}\n`;
+}
+
+/**
+ * What the task comment `body` shows before its push section and markers: its status text and notes, as they were
+ * sanitized. Shown again through commentBody, it is the same text.
+ */
+export function shownText(body: string, marker: string): string {
+  const lines = body.split("\n");
+  if (lines[0] !== `<!-- ${marker} -->`) return "";
+  let end = lines.length;
+  while (end > 1 && (lines[end - 1] === "" || lines[end - 1]!.startsWith(`<!-- ${marker}-`))) end -= 1;
+  const text = lines.slice(1, end).join("\n");
+  const push = text.lastIndexOf("\n### Push\n");
+  return (push === -1 ? text : text.slice(0, push)).trim();
 }
