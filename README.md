@@ -95,7 +95,7 @@ schema/module-results.schema.json  what a module returns
 schema/rules-pass.schema.json  what the rules pass returns
 poster/                        gate, context preparation, posting, the check (TypeScript run directly by Node 24)
 scripts/run-claude.sh          the locked-down claude -p invocation
-infra/bedrock.yml              CloudFormation example: a scoped Bedrock key user and a monthly budget
+infra/bedrock.yml              CloudFormation example: OIDC roles and a key user scoped to one model, and a monthly budget
 templates/caller.yml           caller workflow that target repositories copy
 templates/check-caller.yml     caller for the check workflow
 templates/REVIEW.md            REVIEW.md template
