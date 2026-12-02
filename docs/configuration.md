@@ -59,13 +59,14 @@ Only the chosen provider's key reaches the step. The step fails with a clear err
 
 ### Amazon Bedrock
 
-[infra/bedrock.yml](../infra/bedrock.yml) is an example CloudFormation template for a Bedrock key. It creates:
+[infra/bedrock.yml](../infra/bedrock.yml) is an example CloudFormation template for Bedrock access. It creates:
 
 - an IAM user with no password or access keys, allowed only `bedrock:InvokeModel` and `bedrock:InvokeModelWithResponseStream` on the model or inference profile ARNs you give it (plus what a long-term Bedrock API key and Claude Code's model lookup need);
-- a monthly cost budget that emails a list of addresses past an alert threshold;
-- a budget action that, at the limit, attaches a deny-all-Bedrock policy to the user, so reviews fail until someone detaches it or the month ends.
+- two IAM roles with the same model access, for GitHub Actions jobs that assume a role with GitHub's OIDC token: one for review jobs, and optionally one for a repository's agent task. Each trusts only the token subjects you list, which name a repository and a GitHub environment. The workflows don't assume them yet: today a review uses the stored key;
+- a monthly cost budget, for the roles and the user together, that emails a list of addresses past an alert threshold;
+- a budget action that, at the limit, attaches a deny-all-Bedrock policy to the roles and the user, so reviews fail until someone detaches it or the month ends.
 
-Deploy it, then create a long-term Bedrock API key for the user and store it as `REVIEWER_BEDROCK_API_KEY`. The template's header lists the commands. Deploy it in an AWS account used only for the reviewer if you can, since the budget counts the whole account's spend.
+Deploy it, then create a long-term Bedrock API key for the user and store it as `REVIEWER_BEDROCK_API_KEY`. The template's header lists the commands, and how to read a repository's token subject. Deploy it in an AWS account used only for the reviewer if you can, since the budget counts the whole account's spend.
 
 ## REVIEW.md
 
