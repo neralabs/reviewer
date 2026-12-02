@@ -73,7 +73,8 @@ Rerail's `.github/release-prep.md`:
 
 ## Contract between `task.yml` and the caller's commands
 
-**Environment** given to the plan command, the model commands and the export command (absolute paths):
+**Environment** given to the plan command, the model commands and the export command (absolute paths), except
+`GH_TOKEN` and `GH_REPO`, which reach the plan and export commands only:
 
 | Variable | Value |
 |---|---|
@@ -85,7 +86,7 @@ Rerail's `.github/release-prep.md`:
 | `TASK_PULL` | The open pull request whose head is `target.branch`. |
 | `TASK_HEAD` | That pull request's head sha, as the agent job read it. |
 | `TASK_CONFIG` | The task file as the agent job read it. The guard reads its rules from here. |
-| `GH_TOKEN`, `GH_REPO` | The job's read-only `GITHUB_TOKEN` and the caller repository. |
+| `GH_TOKEN`, `GH_REPO` | The plan and export commands only: the job's read-only `GITHUB_TOKEN` and the caller repository. The model's process holds no GitHub token. |
 | each `env` value of the task file | The matching key of `inputs_json` as a string, `""` when absent. |
 
 **Setup:** `npm ci --ignore-scripts` runs in `TASK_TRUSTED` when it holds a `package-lock.json`, before the plan
@@ -191,9 +192,13 @@ writes them.
   request the job's token again.
 
 Before the job assumes the role, `run-task.sh probe` starts the same command offline, with a made-up key and an
-endpoint nothing listens on, and a canary `.claude/` in an added directory. The run stops unless the session lists
-`task:<skill>` and every trusted agent, nothing of the canary's, and no other plugin, and unless the flag settings'
-hook ran and the canary's did not. Every run so proves its isolation on the Claude Code it installed.
+endpoint nothing listens on, and two canaries, each a project `.claude/` (a skill, an agent, a command, settings with
+a hook) and a `CLAUDE.md`: one is the probe's working directory, as the work tree is the run's, and one is an added
+directory, as the run folder is. The probe never starts in the work tree, so nothing of the work tree's loads even if
+the flags failed to exclude it. The run stops unless the session lists `task:<skill>` and every trusted agent, nothing
+of either canary's, and no other plugin, and unless the flag settings' hook ran and neither canary's did. Every run so
+proves, on the Claude Code it installed, that a project `.claude/` in the working directory or an added one loads
+nothing.
 
 ## The push job
 
@@ -205,14 +210,17 @@ hook ran and the canary's did not. Every run so proves its isolation on the Clau
 - **An older run:** if the comment's `-run` marker is greater than this run's id, nothing is written or kept, so a
   re-run of an old run never rolls the comment back.
 - **A moved branch:** if the head is not the one the agent job read, or `push.json`'s `base` is not the base commit,
-  the push job pushes nothing, keeps the kept set and writes the comment with the state unchanged. The next run starts
-  from it.
+  the push job pushes nothing, keeps the kept set and writes the comment with this run's state and digest, the pair
+  that belongs to the kept set. The next run starts from them.
 - **A foreign head:** if the head is neither the base author's commit nor the app's own commit on one, the push job
   pushes nothing and says so in the comment.
 - **Otherwise** it checks every entry against `editablePaths`, `packageJsonKeys` and the base commit's tree (regular
   files only, mode `100644`; no file where the base has a folder; no removal of a path the base lacks). A refused
   entry is left out and listed under `### Push`. It commits the rest onto the base commit as the app's bot, with
-  `commit.subject`, and pushes with a lease on the head it read. A lease that fails counts as a moved branch.
+  `commit.subject`, and pushes with a lease on the head it read. A lease that fails counts as a moved branch. The
+  commit goes on even when the set changes nothing, with the base's own tree: it records that the task ran on that
+  base, so the branch never ends on a bare base commit. Only a head that is already the app's commit on the base with
+  the same tree is left as it is (`unchanged`).
 
 It keeps the kept set before it writes the comment, so a failed comment never loses the edits.
 
@@ -229,7 +237,7 @@ Start from [templates/task-caller.yml](../templates/task-caller.yml).
 | `model` | yes | | A pinned model id or Bedrock inference profile. |
 | `aws_role_arn` | yes | | The IAM role the agent job assumes through GitHub's OIDC provider to invoke the model. |
 | `environment` | yes | | The GitHub environment both jobs run in. The role's trust policy names it. |
-| `reviewer_ref` | no | `main` | Ref of Reviewer to run. Keep it equal to the `@ref` in `uses:` ([versioning.md](versioning.md)). |
+| `reviewer_ref` | yes | | Ref of Reviewer to run: the same tag or sha as the `@ref` in `uses:` ([versioning.md](versioning.md)). Required, unlike `review.yml`'s, because the push job runs Reviewer's code at it with a token that writes. |
 | `provider` | no | `bedrock` | Only `bedrock` in this version: the task has no stored model key. |
 | `aws_region` | no | `us-east-1` | Region of the Bedrock model. |
 | `max_budget_usd` | no | `"20"` | The model run's spending cap. |

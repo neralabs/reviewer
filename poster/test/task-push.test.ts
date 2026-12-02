@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { GitHub } from "../src/github.ts";
-import { authEnv, type Git, gitRunner, type PushInput, taskPush } from "../src/task-push.ts";
+import { authEnv, type Git, gitRunner, outcomeNotice, type PushInput, taskPush } from "../src/task-push.ts";
 import { commentBody, digest, readMarker } from "../src/task-state.ts";
 import { RELEASE_PREP, taskMarkdown } from "./task-fixture.ts";
 
@@ -231,11 +231,30 @@ test("skips an identical tree: unchanged, the comment is still written, and the 
   assert.deepEqual(result.kept, ["edits.json", "status.md"]);
 });
 
-test("an empty set on the base commit is unchanged too", async () => {
+test("an empty set on a bare base commit still puts the app's commit on it, with the base's tree", async () => {
   const scene = remoteWith("base");
   const result = await run({ scene, github: fakeGitHub({}), input: {} });
+  assert.equal(result.outcome, "pushed");
+  assert.notEqual(scene.tip(), scene.base);
+  assert.equal(scene.show("%P", scene.tip()), scene.base);
+  assert.equal(scene.show("%T", scene.tip()), scene.show("%T", scene.base));
+  assert.equal(scene.show("%an|%cn", scene.tip()), `${BOT}|${BOT}`);
+});
+
+test("an empty set on the app's commit with the base's tree is unchanged: the app's commit stays", async () => {
+  const scene = remoteWith("prep", {});
+  const result = await run({ scene, github: fakeGitHub({}), input: {} });
   assert.equal(result.outcome, "unchanged");
-  assert.equal(scene.tip(), scene.base);
+  assert.equal(scene.tip(), scene.head);
+});
+
+test("an empty set on the app's commit with edits puts a fresh app commit on the base, never the bare base", async () => {
+  const scene = remoteWith("prep");
+  const result = await run({ scene, github: fakeGitHub({}), input: {} });
+  assert.equal(result.outcome, "pushed");
+  assert.notEqual(scene.tip(), scene.base);
+  assert.equal(scene.show("%P", scene.tip()), scene.base);
+  assert.equal(scene.show("%T", scene.tip()), scene.show("%T", scene.base));
 });
 
 test("refuses a head by someone else (base rule): the comment says so, nothing is pushed or kept", async () => {
@@ -270,7 +289,7 @@ test("the newest comment by the app with the header counts; a person's or one wi
   const unheaded = { id: 6, login: BOT, body: `Hi\n${previousComment("900").body}` };
   const github = fakeGitHub({ comments: [previousComment("300"), forged, unheaded, { ...previousComment("400"), id: 78 }] });
   const result = await run({ scene, github, input: {} });
-  assert.equal(result.outcome, "unchanged");
+  assert.equal(result.outcome, "pushed");
   assert.equal(commentOf(github).path, "/repos/neralabs/rerail/issues/comments/78");
 });
 
@@ -465,4 +484,10 @@ test("a long status is cut in the comment but kept whole, as the digest reads it
   assert.ok(text.length < 61_000);
   assert.match(text, /The status was cut to fit the comment\./);
   assert.equal(readMarker(text, "release-prep", "digest"), digest(kept, status));
+});
+
+test("an outcome that writes nothing leaves a notice saying why; the others leave none", () => {
+  assert.match(outcomeNotice("other-pull") ?? "", /^::notice::.*another pull request/i);
+  assert.match(outcomeNotice("older-run") ?? "", /^::notice::.*newer run/i);
+  for (const outcome of ["pushed", "unchanged", "moved", "foreign", "comment-only", "nothing"] as const) assert.equal(outcomeNotice(outcome), null, outcome);
 });

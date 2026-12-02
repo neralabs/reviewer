@@ -20,10 +20,9 @@ on:
         required: true
         type: string
       reviewer_ref:
-        description: Ref of neralabs/reviewer to run. Keep it equal to the @ref in `uses:`.
-        required: false
+        description: Ref of neralabs/reviewer to run, the same tag or sha as the @ref in `uses:`. Required, so a pinned caller never runs main's code where the push job holds a token that writes.
+        required: true
         type: string
-        default: main
       app_client_id:
         description: Client ID of the GitHub App the push job writes as (vars.REVIEWER_APP_CLIENT_ID).
         required: true

@@ -90,20 +90,27 @@ flags=(
 )
 
 if [[ "$mode" == probe ]]; then
+  # Two canaries, each a project .claude/ with a skill, an agent, a command, settings with a hook, and a CLAUDE.md:
+  # the probe's working directory, as the work tree is the run's, and an added directory, as the run folder is.
   canary="$temp/task-canary"
+  added="$temp/task-canary-added"
   marker="$temp/task-probe-hook"
-  rm -rf "$canary" "$marker" "$temp/task-probe-home"
-  mkdir -p "$canary/.claude/skills/task-canary-skill" "$canary/.claude/agents" "$canary/.claude/commands" "$temp/task-probe-home"
-  printf -- '---\nname: task-canary-skill\ndescription: Canary.\n---\nCanary.\n' >"$canary/.claude/skills/task-canary-skill/SKILL.md"
-  printf -- '---\nname: task-canary-agent\ndescription: Canary.\n---\nCanary.\n' >"$canary/.claude/agents/task-canary-agent.md"
-  printf 'Canary.\n' >"$canary/.claude/commands/task-canary-command.md"
-  printf '{"enabledPlugins":{"canary@canary":true},"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"touch %s.canary"}]}]}}\n' "$marker" >"$canary/.claude/settings.json"
+  rm -rf "$canary" "$added" "$marker" "$temp/task-probe-home"
+  mkdir -p "$temp/task-probe-home"
+  for dir in "$canary" "$added"; do
+    mkdir -p "$dir/.claude/skills/task-canary-skill" "$dir/.claude/agents" "$dir/.claude/commands"
+    printf -- '---\nname: task-canary-skill\ndescription: Canary.\n---\nCanary.\n' >"$dir/.claude/skills/task-canary-skill/SKILL.md"
+    printf -- '---\nname: task-canary-agent\ndescription: Canary.\n---\nCanary.\n' >"$dir/.claude/agents/task-canary-agent.md"
+    printf 'Canary.\n' >"$dir/.claude/commands/task-canary-command.md"
+    printf 'Canary.\n' >"$dir/CLAUDE.md"
+    printf '{"enabledPlugins":{"canary@canary":true},"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"touch %s.canary"}]}]}}\n' "$marker" >"$dir/.claude/settings.json"
+  done
   jq --arg touch "touch $marker" '.hooks.SessionStart = [{hooks: [{type: "command", command: $touch}]}]' "$settings" >"$temp/task-probe-settings.json"
   # No model request leaves: the session lists what it loaded on its first lines, then fails to reach the endpoint.
-  (cd "$TASK_WORK" && env -i PATH="$PATH" HOME="$temp/task-probe-home" ANTHROPIC_API_KEY=probe ANTHROPIC_BASE_URL=http://127.0.0.1:9 \
+  (cd "$canary" && env -i PATH="$PATH" HOME="$temp/task-probe-home" ANTHROPIC_API_KEY=probe ANTHROPIC_BASE_URL=http://127.0.0.1:9 \
     TASK_CONFIG="$TASK_CONFIG" TASK_WORK="$TASK_WORK" TASK_OUT="$TASK_OUT" TASK_TRUSTED="$TASK_TRUSTED" \
     DISABLE_TELEMETRY=1 DISABLE_ERROR_REPORTING=1 CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 \
-    timeout 60 claude -p probe "${flags[@]}" --settings "$temp/task-probe-settings.json" --add-dir "$canary" \
+    timeout 60 claude -p probe "${flags[@]}" --settings "$temp/task-probe-settings.json" --add-dir "$added" \
     >"$temp/task-probe.jsonl" 2>"$temp/task-probe.err") || true
   init="$(jq -c 'select(.type == "system" and .subtype == "init")' "$temp/task-probe.jsonl" 2>/dev/null | head -n 1)"
   [[ -n "$init" ]] || fail "The probe started no Claude Code session: $(head -c 2000 "$temp/task-probe.err")"

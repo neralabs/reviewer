@@ -129,3 +129,20 @@ test("run-task.sh drops the job's OIDC request variables before Claude Code star
   assert.match(script, /unset ACTIONS_ID_TOKEN_REQUEST_URL ACTIONS_ID_TOKEN_REQUEST_TOKEN/);
   assert.ok(script.indexOf("unset ACTIONS_ID_TOKEN_REQUEST_URL") < script.indexOf('claude -p "/task:'));
 });
+
+test("reviewer_ref is required, with no default: the push job runs Reviewer's code at it with a token that writes", () => {
+  const input = /\n {6}reviewer_ref:\n((?: {8}.*\n)+)/.exec(workflow)?.[1] ?? "";
+  assert.match(input, /required: true/);
+  assert.doesNotMatch(input, /default:/);
+});
+
+test("the probe starts Claude Code in a canary folder with its own .claude/, as the run starts it in the work tree", () => {
+  const probe = script.slice(script.indexOf('if [[ "$mode" == probe ]]'), script.indexOf("\nfi\n", script.indexOf('if [[ "$mode" == probe ]]')));
+  // The run's working directory is where Claude Code reads a project .claude/ from, so the probe's working directory
+  // is the canary; the work tree's own files never load during the probe.
+  assert.match(probe, /\(cd "\$canary" && env -i /);
+  assert.doesNotMatch(probe, /cd "\$TASK_WORK"/);
+  assert.match(probe, /--add-dir "\$added"/);
+  assert.match(probe, /for dir in "\$canary" "\$added"; do/);
+  assert.match(probe, /"\$dir\/\.claude\/settings\.json"/);
+});

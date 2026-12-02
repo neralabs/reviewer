@@ -88,6 +88,13 @@ export interface PushInput {
 const MOVED = "The branch moved during this run, so nothing was pushed; the next run applies the kept edits again.";
 const FOREIGN = "A commit by someone else is on top of the base commit, so nothing was pushed or kept; the next run tries again.";
 
+/** The workflow notice for an outcome that writes nothing at all, not even the comment, or null for the others. */
+export function outcomeNotice(outcome: PushOutcome): string | null {
+  if (outcome === "other-pull") return "::notice::Another pull request, or none, is open for the target branch than the one the agent job planned on, so nothing was pushed, kept or commented.";
+  if (outcome === "older-run") return "::notice::A newer run already wrote the task comment, so this run pushed, kept and commented nothing.";
+  return null;
+}
+
 interface Comment {
   id: number;
   user: { login: string } | null;
@@ -246,15 +253,14 @@ export async function taskPush(deps: PushDeps, input: PushInput): Promise<PushOu
   const refused = pushSetRefusals({ files: agent.set.files, base: git.tree(base), config });
   const lines = [...refused.values()];
   const tree = git.writeTree(base, agent.set, refused);
-  // The base rule put the head on this base, so a head with this tree is the same tree on the same base.
-  if (tree === git.ok(["rev-parse", `${head}^{tree}`]).trim()) return finish("unchanged", lines);
-  let target = base;
-  if (tree !== git.ok(["rev-parse", `${base}^{tree}`]).trim()) {
-    const user = await deps.read.get<{ id: number }>(`/users/${encodeURIComponent(deps.botLogin)}`);
-    const email = `${user.id}+${deps.botLogin}@users.noreply.github.com`;
-    const who = { GIT_AUTHOR_NAME: deps.botLogin, GIT_AUTHOR_EMAIL: email, GIT_COMMITTER_NAME: deps.botLogin, GIT_COMMITTER_EMAIL: email };
-    target = git.ok(["commit-tree", "--no-gpg-sign", tree, "-p", base, "-m", agent.subject], { env: who }).trim();
-  }
+  // The base rule put the head on this base: a head other than the base is the app's commit on it, so one with this
+  // tree is the same tree on the same base. The app's commit goes on the base even with the base's own tree, an
+  // empty set: it records that the task ran on that base, and a bare base never counts as unchanged.
+  if (head !== base && tree === git.ok(["rev-parse", `${head}^{tree}`]).trim()) return finish("unchanged", lines);
+  const user = await deps.read.get<{ id: number }>(`/users/${encodeURIComponent(deps.botLogin)}`);
+  const email = `${user.id}+${deps.botLogin}@users.noreply.github.com`;
+  const who = { GIT_AUTHOR_NAME: deps.botLogin, GIT_AUTHOR_EMAIL: email, GIT_COMMITTER_NAME: deps.botLogin, GIT_COMMITTER_EMAIL: email };
+  const target = git.ok(["commit-tree", "--no-gpg-sign", tree, "-p", base, "-m", agent.subject], { env: who }).trim();
 
   const pushed = deps.git(["push", `--force-with-lease=refs/heads/${branch}:${head}`, deps.remote, `${target}:refs/heads/${branch}`]);
   if (pushed.status !== 0) {
@@ -295,5 +301,7 @@ export async function taskPushCommand(s: Settings, agentDir: string, keptDir: st
     runId: requireEnv("GITHUB_RUN_ID"),
   });
   setOutputs({ outcome });
+  const notice = outcomeNotice(outcome);
+  if (notice !== null) console.log(notice);
   appendSummary(`Task push: ${outcome}.`);
 }
