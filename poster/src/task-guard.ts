@@ -8,7 +8,7 @@
 import { posix } from "node:path";
 import type { ArgKind, ModelCommand, TaskConfig } from "./task-config.ts";
 
-const { basename, isAbsolute, resolve } = posix;
+const { basename, isAbsolute, normalize, resolve } = posix;
 
 /** The work tree, the run folder and the trusted copy, absolute and resolved through their links. */
 export interface GuardRoots {
@@ -34,9 +34,16 @@ const SHA = /^[0-9a-f]{40}$/;
 /** An argument the guard lets a command take: path characters only, so nothing in it is shell syntax. */
 const PLAIN = /^[A-Za-z0-9._/-]+$/;
 
+/**
+ * Whether `path` is written as the one path it names: no `.` or `..` segment and no doubled slash. A `..` after a
+ * link leads where the link's target says, not where the text does, so such a path is refused rather than resolved.
+ */
+const normalPath = (path: string) => normalize(path) === path;
+
 /** Whether `arg` is of `kind`, read through `real`. */
 function argFits(arg: string, kind: ArgKind, roots: GuardRoots, real: Real): boolean {
   if (kind === "sha") return SHA.test(arg);
+  if (!normalPath(arg)) return false;
   if (kind === "out") return real(arg) === roots.out;
   if (kind === "work") return real(arg) === roots.work;
   return arg.endsWith(".json") && ownFile(real(arg), roots.out, kind.fileIn, []);
@@ -67,7 +74,8 @@ function bashRefusal(command: unknown, roots: GuardRoots, real: Real, config: Ta
 function unplainPath(path: unknown): string | null {
   const text = String(path);
   if (text.startsWith("~") || text.includes("$")) return "a path may not start with `~` or hold `$`";
-  return isAbsolute(text) ? null : "a path must be absolute";
+  if (!isAbsolute(text)) return "a path must be absolute";
+  return normalPath(text) ? null : "a path may not hold a `.` or `..` segment or a doubled slash";
 }
 
 /** Whether a Glob or Grep pattern stays under the folder it searches: not absolute, no `~`, `$` or `..`. */
@@ -85,14 +93,31 @@ function readRefusal(path: unknown, roots: GuardRoots, real: Real): string | nul
   return within(target, roots.work) || within(target, roots.out) ? null : "reads only the work tree and the run folder";
 }
 
+/** The fields a file tool takes a path in. Every one a call carries is checked, whichever its tool reads. */
+const PATH_KEYS = ["file_path", "path", "notebook_path"];
+const paths = (input: Input) => PATH_KEYS.filter((key) => input[key] !== undefined).map((key) => input[key]);
+
 function searchRefusal(tool: string, input: Input, roots: GuardRoots, real: Real): string | null {
   if (!relativePattern(input.glob) || (tool === "Glob" && !relativePattern(input.pattern))) return "a search pattern may not be absolute or hold `..`";
-  return readRefusal(input.file_path ?? input.path, roots, real);
+  const named = paths(input);
+  for (const path of named.length === 0 ? [undefined] : named) {
+    const refused = readRefusal(path, roots, real);
+    if (refused !== null) return refused;
+  }
+  return null;
 }
 
 /** Why a file-writing call is refused, or null; a subagent writes only the task file's `writable.subagentFolders`. */
 function writeRefusal(input: Input, roots: GuardRoots, real: Real, subagent: boolean, config: TaskConfig): string | null {
-  const path = input.file_path ?? input.notebook_path ?? "";
+  const named = paths(input);
+  for (const path of named.length === 0 ? [""] : named) {
+    const refused = writeRefusalOf(path, roots, real, subagent, config);
+    if (refused !== null) return refused;
+  }
+  return null;
+}
+
+function writeRefusalOf(path: unknown, roots: GuardRoots, real: Real, subagent: boolean, config: TaskConfig): string | null {
   const unplain = unplainPath(path);
   if (unplain !== null) return unplain;
   const { files, folders, subagentFolders } = config.writable;

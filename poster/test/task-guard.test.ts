@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
@@ -117,6 +117,22 @@ test("refuses a path the tool would read differently than the guard: home-relati
   }
 });
 
+test("checks every path field a call carries, not only the one its tool reads", () => {
+  assert.notEqual(refusal("Grep", { pattern: "x", file_path: "/w/repo/a.md", path: "/home/runner" }), null);
+  assert.notEqual(refusal("Read", { file_path: "/w/repo/a.md", path: "/proc/self" }), null);
+  assert.notEqual(refusal("Write", { file_path: "/t/out/status.md", notebook_path: "/w/repo/a.ipynb" }), null);
+  assert.notEqual(refusal("Edit", { file_path: "/t/out/status.md", path: "/w/repo/CHANGELOG.md" }), null);
+});
+
+test("refuses a path with a `.` or `..` segment or a doubled slash, which a link could take elsewhere than it reads", () => {
+  for (const path of ["/w/repo/sub/../a.md", "/w/repo/./a.md", "/w/repo//a.md", "/t/out/findings/../status.md"]) {
+    assert.notEqual(refusal("Read", { file_path: path }), null, path);
+    assert.notEqual(refusal("Write", { file_path: path }), null, path);
+  }
+  assert.notEqual(bash("node /t/trusted/scripts/release/prep/apply.mjs /t/out/edits/x/../a.json"), null);
+  assert.notEqual(bash(`node /t/trusted/scripts/release/prep/notes-check.mjs ${sha} /t/out/.`), null);
+});
+
 test("refuses the network tools and every tool it does not know, and lets the ones that run nothing through", () => {
   for (const tool of ["WebFetch", "WebSearch", "BashOutput", "Monitor", "mcp__x__y", "PowerShell"]) assert.notEqual(refusal(tool, {}), null, tool);
   for (const tool of ["Agent", "Task", "SendMessage", "ToolSearch", "TodoWrite", "Skill"]) assert.equal(refusal(tool, { prompt: "x" }), null, tool);
@@ -152,6 +168,13 @@ test("the task-guard command exits 2 on a refusal and on input it cannot read, 0
     assert.equal(hook({ agent_id: "a1", tool_name: "Write", tool_input: { file_path: join(folder, "out", "findings", "pr-1.json") } }), 0);
     assert.equal(hook("not the hook's input"), 2);
     assert.equal(hook({ tool_name: "Agent", tool_input: {} }, { TASK_CONFIG: join(folder, "missing.md") }), 2);
+    // A link in the run folder to a file that does not exist yet, outside it: writing it would create that file.
+    symlinkSync(join(folder, "elsewhere", "x.md"), join(folder, "out", "baseline.md"));
+    assert.equal(hook({ tool_name: "Write", tool_input: { file_path: join(folder, "out", "baseline.md") } }), 2);
+    mkdirSync(join(folder, "out", "findings"));
+    symlinkSync(join(folder, "out", "findings", "loop"), join(folder, "out", "findings", "loop2"));
+    symlinkSync(join(folder, "out", "findings", "loop2"), join(folder, "out", "findings", "loop"));
+    assert.equal(hook({ tool_name: "Write", tool_input: { file_path: join(folder, "out", "findings", "loop") } }), 2);
   } finally {
     rmSync(folder, { recursive: true, force: true });
   }

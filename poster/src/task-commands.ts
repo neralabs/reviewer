@@ -2,19 +2,27 @@
 // that hand the task's files on as step outputs. They read files and the environment and call the pure task-*.ts
 // modules; they start no program and write nothing to GitHub.
 
-import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, readlinkSync, realpathSync } from "node:fs";
 import { posix } from "node:path";
 import { parseTaskConfig } from "./task-config.ts";
 import { toolRefusal } from "./task-guard.ts";
 
 const { basename, dirname, join, resolve } = posix;
 
-/** `path` made absolute and resolved through its symbolic links, as far as it exists. */
-function realPath(path: string): string {
+/**
+ * `path` made absolute and resolved through its symbolic links, as far as it exists. A link whose target does not
+ * exist yet is followed to that target, since writing it would create the target; a chain of more than 40 links
+ * throws, which refuses the call.
+ */
+function realPath(path: string, links = 0): string {
+  if (links > 40) throw new Error(`too many symbolic links at ${path}`);
   const absolute = resolve(path);
   if (existsSync(absolute)) return realpathSync(absolute);
   const parent = dirname(absolute);
-  return parent === absolute ? absolute : join(realPath(parent), basename(absolute));
+  if (parent === absolute) return absolute;
+  const inParent = join(realPath(parent, links), basename(absolute));
+  const link = lstatSync(inParent, { throwIfNoEntry: false });
+  return link?.isSymbolicLink() ? realPath(resolve(dirname(inParent), readlinkSync(inParent)), links + 1) : inParent;
 }
 
 const root = (name: string) => (process.env[name] ? realPath(process.env[name]) : "");
