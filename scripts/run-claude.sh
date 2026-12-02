@@ -15,15 +15,16 @@
 #                         session ends when the review does. In the background (the default) the main
 #                         agent emitted findings before its subagents reported, then scheduled a
 #                         20-minute wakeup and idled on the runner.
-# The process holds one model credential and nothing else secret: no GitHub token. Scope that key to
-# invoking the reviewer's model only.
+# The process holds one model credential and nothing else secret: no GitHub token, and no way to request the job's
+# OIDC token. Scope the key, or the role, to invoking the reviewer's model only.
 #
 # The first pass (the review) uses the defaults below. The rules pass sets PROMPT_FILE, SYSTEM_FILE, SCHEMA_FILE,
 # ALLOWED_TOOLS (Read only), AGENTS_FILE= (none) and OUTPUT_FILE to run the same way with its own inputs.
 #
 # Needs: REVIEWER_PROVIDER (anthropic or bedrock), MODEL (a pinned model id; on Bedrock also an inference
-# profile), MAX_BUDGET_USD, and the provider's credential: ANTHROPIC_API_KEY for anthropic;
-# AWS_BEARER_TOKEN_BEDROCK and AWS_REGION for bedrock.
+# profile), MAX_BUDGET_USD, and the provider's credential: ANTHROPIC_API_KEY for anthropic; for bedrock,
+# AWS_REGION and REVIEWER_BEDROCK_AUTH: `role`, the role credentials configure-aws-credentials exported through
+# the job's OIDC token, or `key`, AWS_BEARER_TOKEN_BEDROCK (Dependabot's runs, which get no OIDC role).
 set -euo pipefail
 
 home="$(cd "$(dirname "$0")/.." && pwd)"
@@ -46,10 +47,23 @@ fail() {
 case "${REVIEWER_PROVIDER:-}" in
   anthropic)
     [[ -n "${ANTHROPIC_API_KEY:-}" ]] || fail "provider is anthropic but REVIEWER_ANTHROPIC_API_KEY is empty. Pass it in the caller's secrets."
-    unset AWS_BEARER_TOKEN_BEDROCK AWS_REGION CLAUDE_CODE_USE_BEDROCK
+    unset AWS_BEARER_TOKEN_BEDROCK AWS_REGION AWS_DEFAULT_REGION AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN CLAUDE_CODE_USE_BEDROCK
     ;;
   bedrock)
-    [[ -n "${AWS_BEARER_TOKEN_BEDROCK:-}" ]] || fail "provider is bedrock but REVIEWER_BEDROCK_API_KEY is empty. Pass it in the caller's secrets."
+    case "${REVIEWER_BEDROCK_AUTH:-}" in
+      role)
+        [[ -n "${AWS_ACCESS_KEY_ID:-}" && -n "${AWS_SECRET_ACCESS_KEY:-}" ]] ||
+          fail "provider is bedrock with role auth but the job holds no role credentials: the Assume the model's role step must run first."
+        unset AWS_BEARER_TOKEN_BEDROCK
+        ;;
+      key)
+        [[ -n "${AWS_BEARER_TOKEN_BEDROCK:-}" ]] || fail "provider is bedrock with key auth (a Dependabot run) but REVIEWER_BEDROCK_API_KEY is empty. Store it as a Dependabot secret and pass it in the caller's secrets."
+        unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN
+        ;;
+      *)
+        fail "REVIEWER_BEDROCK_AUTH must be role or key, not '${REVIEWER_BEDROCK_AUTH:-}'."
+        ;;
+    esac
     [[ -n "${AWS_REGION:-}" ]] || fail "provider is bedrock but the aws_region input is empty."
     unset ANTHROPIC_API_KEY
     export CLAUDE_CODE_USE_BEDROCK=1
@@ -63,6 +77,8 @@ esac
 # Review step of the running job), and written to transcript.md for the reviewer-transcript artifact.
 render="$home/scripts/transcript.jq"
 
+# The job can request an OIDC token (id-token: write, for the role); the model never can.
+unset ACTIONS_ID_TOKEN_REQUEST_URL ACTIONS_ID_TOKEN_REQUEST_TOKEN
 export CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1
 
 set +e

@@ -29,13 +29,16 @@ on:
   #   - cron: "17 6 * * 1"
   # workflow_dispatch:
 
-# Read-only. Writes go through the neralabs-reviewer token the reviewer mints per job.
+# Read-only. Writes go through the neralabs-reviewer token the reviewer mints per job. id-token: write lets the
+# review and rules pass assume aws_role_arn through GitHub's OIDC provider (provider bedrock); the reviewer's jobs ask
+# for it, so it stays even with provider anthropic, where nothing requests a token.
 permissions:
   contents: read
   pull-requests: read
   checks: read
   statuses: read
   actions: read
+  id-token: write
 
 jobs:
   reviewer:
@@ -47,10 +50,12 @@ jobs:
       # Where Claude runs, and a pinned model id.
       provider: anthropic
       model: claude-opus-5-5
-      # Amazon Bedrock instead:
+      # Amazon Bedrock instead, through a role your environment's OIDC trust policy names (docs/configuration.md):
       # provider: bedrock
       # model: us.anthropic.claude-opus-5-5 # or an inference profile ARN
       # aws_region: us-east-1
+      # aws_role_arn: ${{ vars.REVIEWER_AWS_ROLE_ARN }}
+      # environment: reviewer
       # Modules (optional, docs/modules.md): deterministic checks beside the review. A second, smaller rules
       # pass turns their new findings into recommendations; the first review never sees them.
       # modules: rerail
@@ -63,6 +68,8 @@ jobs:
     secrets:
       REVIEWER_APP_PRIVATE_KEY: ${{ secrets.REVIEWER_APP_PRIVATE_KEY }}
       REVIEWER_ANTHROPIC_API_KEY: ${{ secrets.REVIEWER_ANTHROPIC_API_KEY }}
+      # With provider bedrock: runs Dependabot starts get no OIDC role, so they use this key. Store it as a
+      # Dependabot secret only.
       # REVIEWER_BEDROCK_API_KEY: ${{ secrets.REVIEWER_BEDROCK_API_KEY }}
       # RESULTS_SINK_URL: ${{ secrets.RESULTS_SINK_URL }} # with send_results
       # RESULTS_SINK_TOKEN: ${{ secrets.RESULTS_SINK_TOKEN }}
