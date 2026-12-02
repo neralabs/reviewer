@@ -19,7 +19,9 @@ jobs:
 
 `uses:` selects the workflow. `reviewer_ref` selects the scripts, prompts and poster the workflow checks out. The full
 caller is in [templates/caller.yml](../templates/caller.yml), and every input in
-[docs/configuration.md](configuration.md).
+[docs/configuration.md](configuration.md). The check and task workflows pin the same way
+([templates/check-caller.yml](../templates/check-caller.yml), [templates/task-caller.yml](../templates/task-caller.yml)).
+The task workflow pushes code, so pin it to a release commit's sha.
 
 Pin a tag, not `main` or a branch: a review can approve a pull request, so what runs should change only when you
 change the pin. Dependabot's `github-actions` updates can move the `uses:` pin for you; update `reviewer_ref` in the
@@ -36,6 +38,9 @@ same way:
 - **Command syntax**: a comment command is removed, renamed, or takes different arguments.
 - **The check workflow** ([check.md](check.md)): the form of a check's name (`<module id> (<base branch>)`) changes,
   or a `rule` is removed, renamed or changes what passes.
+- **Caller permissions**: a workflow asks for a permission the caller must now grant (such as `id-token: write`).
+- **The task workflow** ([task.md](task.md)): a task file key, the contract between `task.yml` and the caller's
+  commands, or the comment's markers change.
 
 New optional inputs, settings, fields and commands are minor releases. Fixes, prompt changes and dependency updates
 are patch releases. Before 1.0.0, a minor version may break, and its release notes say how.

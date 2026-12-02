@@ -13,6 +13,7 @@ Pull request review by Claude Code, run in GitHub Actions when someone asks for 
 - Re-reviews only the new commits when asked again, resolves the threads of fixed findings, and takes feedback on its findings.
 - Optionally runs deterministic [modules](docs/modules.md) beside the review, such as a repository's [Rerail](docs/rerail.md) rules. A second, smaller rules pass turns their new findings into labelled recommendations. A new breach of an enforced rule is a blocker. The first review never sees module output. On a schedule, the same modules scan the whole branch.
 - Optionally posts the same modules' results as a GitHub check on every pull request, with no model: a second workflow, [the check workflow](docs/check.md), which a ruleset can require.
+- Optionally runs a repository's own model task that edits one pull request's branch, such as Rerail's release prep: a third workflow, [the task workflow](docs/task.md). The model runs behind a tool guard with no write token; a separate job, running only the reviewer's code, checks its edits against the repository's task file and pushes them.
 
 The bot posts as a GitHub App you create. This repository's examples use the app `neralabs-reviewer` (handle `@neralabs-reviewer`) and the team `@neralabs/reviewer`.
 
@@ -40,6 +41,7 @@ These steps set the reviewer up for your organization. Replace `<org>` with your
    - Repository: **Pull requests** read and write, **Contents** read, **Metadata** read. If the bot's approvals should count toward required reviews, give it **Contents** read and write instead: GitHub counts an approval only from an account that can write to the repository. The workflow's tokens ask for read access to contents either way.
    - Organization: **Members** read. GitHub ignores an app's changes to team review requests without it.
    - For [the check workflow](docs/check.md) only: Repository **Checks** read and write.
+   - For [the task workflow](docs/task.md) only: Repository **Contents** read and write, and a ruleset in each repository that lets the app push only to the task's branch.
    - No webhook: clear "Active" under Webhook.
 
    Generate a private key. Note the app's client ID.
@@ -48,7 +50,7 @@ These steps set the reviewer up for your organization. Replace `<org>` with your
 4. **Store the credentials** as organization or repository settings visible to the target repositories:
    - variable `REVIEWER_APP_CLIENT_ID`: the app's client ID;
    - secret `REVIEWER_APP_PRIVATE_KEY`: the app's private key;
-   - the model credential: secret `REVIEWER_ANTHROPIC_API_KEY` (a Claude API key), or secret `REVIEWER_BEDROCK_API_KEY` (an Amazon Bedrock API key). Scope the key to invoking the model you configure and nothing else. [infra/bedrock.yml](infra/bedrock.yml) is a CloudFormation example for Bedrock.
+   - the model credential: secret `REVIEWER_ANTHROPIC_API_KEY` (a Claude API key), or, for Amazon Bedrock, an IAM role the workflow assumes through GitHub's OIDC provider (variable `REVIEWER_AWS_ROLE_ARN`, in a GitHub environment), plus the Dependabot secret `REVIEWER_BEDROCK_API_KEY` if you review dependency PRs ([docs/configuration.md](docs/configuration.md#amazon-bedrock)). Scope the key or role to invoking the model you configure and nothing else. [infra/bedrock.yml](infra/bedrock.yml) is a CloudFormation example for Bedrock.
 5. **Add the caller workflow.** Copy [templates/caller.yml](templates/caller.yml) to `.github/workflows/reviewer.yml` in the target repository. Set `provider` and `model`, pin `uses:` and `reviewer_ref` to a release tag ([docs/versioning.md](docs/versioning.md)), and set `team_slug`, `handle` and `bot_login` for your app and team ([docs/configuration.md](docs/configuration.md)). Keep the explicit `secrets:` list; don't use `secrets: inherit`.
 6. **Add a `REVIEW.md`** at the repository root, from [templates/REVIEW.md](templates/REVIEW.md): what the repo is, what blocks a merge, known gaps, high-risk paths, and the settings block.
 7. **Add a `CODEOWNERS`** file. Escalations go to the owners it names. Without one, the bot mentions the repository admins and reports the missing file.
@@ -83,6 +85,7 @@ Commands addressed to the team (`@<org>/<team_slug> review`) work like commands 
 ```
 .github/workflows/review.yml   reusable workflow: gate, modules, review, rules-pass, post, send, respond, report-failure
 .github/workflows/check.yml    reusable workflow: the modules as a GitHub check on every pull request (scan, check)
+.github/workflows/task.yml     reusable workflow: a repository's model task on one pull request's branch (agent, push)
 modules/                       deterministic checks beside the review (modules/rerail/: Rerail rules)
 skill/review/SKILL.md          multi-agent review skill
 skill/review/team-context.md   review bar shared by every target repository
@@ -95,11 +98,13 @@ schema/module-results.schema.json  what a module returns
 schema/rules-pass.schema.json  what the rules pass returns
 poster/                        gate, context preparation, posting, the check (TypeScript run directly by Node 24)
 scripts/run-claude.sh          the locked-down claude -p invocation
+scripts/run-task.sh            the task workflow's claude -p invocation, behind the tool guard, and its probe
 infra/bedrock.yml              CloudFormation example: a scoped Bedrock key user and a monthly budget
 templates/caller.yml           caller workflow that target repositories copy
 templates/check-caller.yml     caller for the check workflow
+templates/task-caller.yml      caller for the task workflow
 templates/REVIEW.md            REVIEW.md template
-docs/                          architecture, security model, configuration, privacy, versioning, modules, Rerail, check
+docs/                          architecture, security model, configuration, privacy, versioning, modules, Rerail, check, task
 ```
 
 ## Contributing
