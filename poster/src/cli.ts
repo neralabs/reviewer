@@ -26,6 +26,7 @@ import { modulesCommand, rulesPassPrepareCommand, sendCommand } from "./module-c
 import { respond } from "./respond.ts";
 import { appendSummary, requireEnv, setOutputs, settings, type Settings } from "./settings.ts";
 import { taskGuardCommand } from "./task-commands.ts";
+import { taskPushCommand } from "./task-push.ts";
 import { redactSecrets } from "./text.ts";
 
 async function gate(s: Settings): Promise<void> {
@@ -110,6 +111,7 @@ const WITH_SETTINGS: Record<string, (s: Settings, args: string[]) => void | Prom
   respond: (s, [mode]) => respond(s, need(mode, "respond <mode>")),
   "check-gate": (s) => checkGate(s),
   check: (s) => checkCommand(s),
+  "task-push": (s, [agentDir, keptDir]) => taskPushCommand(s, need(agentDir, "task-push <agent-dir> <kept-out-dir>"), need(keptDir, "task-push <agent-dir> <kept-out-dir>")),
 };
 
 async function main(): Promise<void> {

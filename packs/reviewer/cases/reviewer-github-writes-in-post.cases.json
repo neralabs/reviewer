@@ -19,6 +19,10 @@
     {
       "path": "poster/src/prepare.ts",
       "content": "const token = process.env.APP_TOKEN ?? \"\";\n"
+    },
+    {
+      "path": "poster/src/task-commands.ts",
+      "content": "import { GitHub } from \"./github.ts\";\nexport const note = (gh: GitHub) => gh.request(\"POST\", \"/repos/o/r/issues/1/comments\", { body: \"x\" });\n"
     }
   ],
   "passed": [
@@ -45,6 +49,10 @@
     {
       "path": "poster/src/check.ts",
       "content": "const write = new GitHub(requireEnv(\"APP_TOKEN\"));\nawait write.request(\"POST\", `/repos/${repo.owner}/${repo.repo}/check-runs`, { name, head_sha: sha, status: \"completed\", conclusion });\n"
+    },
+    {
+      "path": "poster/src/task-push.ts",
+      "content": "import { GitHub } from \"./github.ts\";\nconst write = new GitHub(process.env[\"APP_TOKEN\"] ?? \"\");\nexport const note = (id: number) => write.request(\"PATCH\", `/repos/o/r/issues/comments/${id}`, { body: \"x\" });\n"
     }
   ]
 }

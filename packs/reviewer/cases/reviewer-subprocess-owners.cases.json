@@ -11,6 +11,10 @@
     {
       "path": "poster/src/agents.ts",
       "content": "const { spawn } = await import(\"node:child_process\");\n"
+    },
+    {
+      "path": "poster/src/task-commands.ts",
+      "content": "import { spawnSync } from \"node:child_process\";\nexport const head = () => spawnSync(\"git\", [\"rev-parse\", \"HEAD\"]).stdout;\n"
     }
   ],
   "passed": [
@@ -25,6 +29,10 @@
     {
       "path": "poster/src/post.ts",
       "content": "import type { SpawnSyncReturns } from \"node:child_process\";\nimport { readFileSync } from \"node:fs\";\n"
+    },
+    {
+      "path": "poster/src/task-push.ts",
+      "content": "import { spawnSync } from \"node:child_process\";\nexport const head = () => spawnSync(\"git\", [\"rev-parse\", \"HEAD\"]).stdout;\n"
     }
   ]
 }
