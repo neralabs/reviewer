@@ -18,7 +18,8 @@
       "poster/src/check-policy.ts",
       "poster/src/task-config.ts",
       "poster/src/task-paths.ts",
-      "poster/src/task-guard.ts"
+      "poster/src/task-guard.ts",
+      "poster/src/task-state.ts"
     ],
     "exclude": []
   },
