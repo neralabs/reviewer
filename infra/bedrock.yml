@@ -2,30 +2,52 @@ AWSTemplateFormatVersion: "2010-09-09"
 # Example: Amazon Bedrock access for the reviewer (provider: bedrock). See docs/configuration.md.
 #
 # Creates:
-# - An IAM user with no console password and no access keys. Its long-term Bedrock API key, created after
-#   the stack (below), is the reviewer's REVIEWER_BEDROCK_API_KEY. The key can invoke the given model
-#   through the given inference profile and nothing else.
-# - A monthly cost budget. Its alert topic emails AlertEmails when actual spend passes AlertPercent of
-#   MonthlyBudgetUsd. At 100% a budget action attaches a deny-all-Bedrock policy to the user, so reviews
-#   fail until someone detaches it in IAM or the month ends (AWS Budgets resets IAM policy actions each
-#   period). Budget data lags actual spend by several hours, so spend can pass a threshold before it fires.
-#   The budget counts the whole account's spend: deploy this in an account used only for the reviewer, or
-#   add a cost filter.
+# - Two IAM roles that GitHub Actions jobs assume with GitHub's OIDC token, so no model credential is stored:
+#   - the review role, for the jobs that run the review model (ReviewSubjects);
+#   - the task role, for a job that runs a repository's agent task (TaskSubjects; left empty, no task role).
+#   Each trusts only the token subjects you list, and only tokens whose audience is sts.amazonaws.com. Name a
+#   GitHub environment in the subject, and limit that environment's deployment branches in the repository's
+#   settings: the subject then says which repository and which environment a job runs in, whatever its event.
+#   Both roles can invoke the given model through the given inference profile and nothing else.
+# - GitHub's OIDC identity provider in the account, unless you pass the ARN of the one it already has
+#   (GitHubOidcProviderArn): an account holds one provider for token.actions.githubusercontent.com.
+# - An IAM user with no console password and no access keys, for runs Dependabot started (which get no OIDC role)
+#   or any caller that still uses a stored key. Its long-term Bedrock API key, created after the stack (below), is
+#   the reviewer's REVIEWER_BEDROCK_API_KEY. The key can invoke the same model through the same inference profile
+#   and nothing else.
+# - A monthly cost budget, one for the roles and the user together. Its alert topic emails AlertEmails when
+#   actual spend passes AlertPercent of MonthlyBudgetUsd. At 100% a budget action attaches a deny-all-Bedrock
+#   policy to the roles and the user, so reviews and tasks fail until someone detaches it in IAM or the month
+#   ends (AWS Budgets resets IAM policy actions each period). Budget data lags actual spend by several hours,
+#   so spend can pass a threshold before it fires. The budget counts the whole account's spend: deploy this in
+#   an account used only for the reviewer, or add a cost filter.
+#
+# The subject of a repository's tokens: `repo:<org>/<repo>:environment:<environment>` by default. A repository
+# with immutable subject claims has the ids in it, `repo:<org>@<org id>/<repo>@<repo id>:environment:<environment>`.
+# Read the prefix, do not guess it: a role that trusts the wrong form is never assumed.
+#   gh api repos/<org>/<repo>/actions/oidc/customization/sub --jq .sub_claim_prefix
 #
 # Deploy (in the region of the inference profile; AUTO_EXPAND is for the AWS::LanguageExtensions transform):
 #   aws cloudformation deploy --stack-name reviewer-bedrock --region us-east-1 \
 #     --template-file infra/bedrock.yml --capabilities CAPABILITY_IAM CAPABILITY_AUTO_EXPAND \
-#     --parameter-overrides AlertEmails=alice@example.com,bob@example.com MonthlyBudgetUsd=500
+#     --parameter-overrides AlertEmails=alice@example.com,bob@example.com MonthlyBudgetUsd=500 \
+#       ReviewSubjects=repo:<org>/<repo>:environment:reviewer
 # Each address gets an SNS confirmation email; alerts reach only confirmed addresses.
+# The stack's outputs ReviewRoleArn and TaskRoleArn are the roles a caller's jobs assume.
 #
-# Create the key (pick an expiry; rotate before it: create a new key, update the secret, delete the old key):
+# The task workflow's agent job asks for a three-hour session (10800 seconds, the default of TaskMaxSessionSeconds).
+# If a task needs longer, raise TaskMaxSessionSeconds to match.
+#
+# Create the key (only needed for Dependabot reviews; pick an expiry and rotate before it: create a new key,
+# update the secret, delete the old key):
 #   user=$(aws cloudformation describe-stacks --stack-name reviewer-bedrock --region us-east-1 \
 #     --query "Stacks[0].Outputs[?OutputKey=='UserName'].OutputValue" --output text)
 #   aws iam create-service-specific-credential --user-name "$user" \
 #     --service-name bedrock.amazonaws.com --credential-age-days 365 \
 #     --query ServiceSpecificCredential.ServiceCredentialSecret --output text |
-#     gh secret set REVIEWER_BEDROCK_API_KEY --org <org> --repos <repo1>,<repo2>
-# Then call the reviewer with provider: bedrock, model: <InferenceProfileId>, aws_region: <BedrockRegion>.
+#     gh secret set REVIEWER_BEDROCK_API_KEY --app dependabot --org <org> --repos <repo1>,<repo2>
+# Then call the reviewer with provider: bedrock, model: <InferenceProfileId>, aws_region: <BedrockRegion>,
+# aws_role_arn: <ReviewRoleArn> (or <TaskRoleArn> for task.yml), and environment: <environment>.
 Transform: AWS::LanguageExtensions
 Description: Example Bedrock access, monthly budget and spend block for the reviewer
 
@@ -43,13 +65,30 @@ Parameters:
     Type: CommaDelimitedList
     Default: arn:aws:bedrock:us-east-1::foundation-model/anthropic.claude-opus-5-5,arn:aws:bedrock:us-east-2::foundation-model/anthropic.claude-opus-5-5,arn:aws:bedrock:us-west-2::foundation-model/anthropic.claude-opus-5-5
     Description: The model in every region the inference profile routes requests to
+  GitHubOidcProviderArn:
+    Type: String
+    Default: ""
+    Description: ARN of the account's IAM identity provider for token.actions.githubusercontent.com, when it has one. Empty creates it
+  ReviewSubjects:
+    Type: CommaDelimitedList
+    Description: OIDC token subjects that may assume the review role, one for each calling repository's environment, e.g. repo:<org>/<repo>:environment:reviewer
+  TaskSubjects:
+    Type: CommaDelimitedList
+    Default: ""
+    Description: OIDC token subjects that may assume the task role, e.g. repo:<org>/<repo>:environment:release-prep. Empty creates no task role
+  TaskMaxSessionSeconds:
+    Type: Number
+    Default: 10800
+    MinValue: 3600
+    MaxValue: 43200
+    Description: Longest session of the task role; at least as long as the task's agent job may run (task.yml asks for 10800)
   AlertEmails:
     Type: CommaDelimitedList
     Description: Addresses that get the spend alert and the block notice
   MonthlyBudgetUsd:
     Type: Number
     MinValue: 1
-    Description: Monthly spend limit in USD; at the limit the key is blocked
+    Description: Monthly spend limit in USD; at the limit the roles and the key are blocked
   AlertPercent:
     Type: Number
     Default: 90
@@ -57,7 +96,91 @@ Parameters:
     MaxValue: 100
     Description: Percentage of the budget at which AlertEmails are notified
 
+Conditions:
+  CreateOidcProvider: !Equals [!Ref GitHubOidcProviderArn, ""]
+  HasTaskRole: !Not [!Equals [!Join ["", !Ref TaskSubjects], ""]]
+
 Resources:
+  GitHubOidcProvider:
+    Type: AWS::IAM::OIDCProvider
+    Condition: CreateOidcProvider
+    Properties:
+      Url: https://token.actions.githubusercontent.com
+      ClientIdList:
+        - sts.amazonaws.com
+
+  # What a role may do: the user's invoke statements without bedrock:CallWithBearerToken, which only a stored
+  # Bedrock API key needs.
+  RoleInvokePolicy:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      Description: Invoke the reviewer's model through its inference profile, for the roles GitHub Actions jobs assume
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: InvokeProfile
+            Effect: Allow
+            Action:
+              - bedrock:InvokeModel
+              - bedrock:InvokeModelWithResponseStream
+              - bedrock:GetInferenceProfile
+            Resource: !Sub arn:aws:bedrock:${BedrockRegion}:${AWS::AccountId}:inference-profile/${InferenceProfileId}
+          # The profile routes each request to the model in one of its regions; allowed only through it.
+          - Sid: InvokeModelThroughProfileOnly
+            Effect: Allow
+            Action:
+              - bedrock:InvokeModel
+              - bedrock:InvokeModelWithResponseStream
+            Resource: !Ref FoundationModelArns
+            Condition:
+              StringEquals:
+                bedrock:InferenceProfileArn: !Sub arn:aws:bedrock:${BedrockRegion}:${AWS::AccountId}:inference-profile/${InferenceProfileId}
+          # Claude Code lists profiles at startup to resolve model ids.
+          - Sid: ListProfiles
+            Effect: Allow
+            Action: bedrock:ListInferenceProfiles
+            Resource: "*"
+
+  # Both conditions must hold: the token is for AWS STS (aud), and it comes from a listed repository and
+  # environment (sub). GitHub signs both; a workflow can't set them.
+  ReviewRole:
+    Type: AWS::IAM::Role
+    Properties:
+      Description: Assumed by the reviewer's review jobs with GitHub's OIDC token; invokes the review model
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Federated: !If [CreateOidcProvider, !Ref GitHubOidcProvider, !Ref GitHubOidcProviderArn]
+            Action: sts:AssumeRoleWithWebIdentity
+            Condition:
+              StringEquals:
+                token.actions.githubusercontent.com:aud: sts.amazonaws.com
+                token.actions.githubusercontent.com:sub: !Ref ReviewSubjects
+      ManagedPolicyArns:
+        - !Ref RoleInvokePolicy
+
+  TaskRole:
+    Type: AWS::IAM::Role
+    Condition: HasTaskRole
+    Properties:
+      Description: Assumed by the reviewer's task agent job with GitHub's OIDC token; invokes the task's model
+      MaxSessionDuration: !Ref TaskMaxSessionSeconds
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Federated: !If [CreateOidcProvider, !Ref GitHubOidcProvider, !Ref GitHubOidcProviderArn]
+            Action: sts:AssumeRoleWithWebIdentity
+            Condition:
+              StringEquals:
+                token.actions.githubusercontent.com:aud: sts.amazonaws.com
+                token.actions.githubusercontent.com:sub: !Ref TaskSubjects
+      ManagedPolicyArns:
+        - !Ref RoleInvokePolicy
+
   ReviewerUser:
     Type: AWS::IAM::User
     Properties:
@@ -121,7 +244,7 @@ Resources:
   BudgetActionRole:
     Type: AWS::IAM::Role
     Properties:
-      Description: Lets AWS Budgets attach and detach the block policy on the reviewer's Bedrock user
+      Description: Lets AWS Budgets attach and detach the block policy on the reviewer's roles and Bedrock user
       AssumeRolePolicyDocument:
         Version: "2012-10-17"
         Statement:
@@ -142,6 +265,16 @@ Resources:
                   - iam:AttachUserPolicy
                   - iam:DetachUserPolicy
                 Resource: !GetAtt ReviewerUser.Arn
+                Condition:
+                  ArnEquals:
+                    iam:PolicyARN: !Ref BlockPolicy
+              - Effect: Allow
+                Action:
+                  - iam:AttachRolePolicy
+                  - iam:DetachRolePolicy
+                Resource:
+                  - !GetAtt ReviewRole.Arn
+                  - !If [HasTaskRole, !GetAtt TaskRole.Arn, !Ref AWS::NoValue]
                 Condition:
                   ArnEquals:
                     iam:PolicyARN: !Ref BlockPolicy
@@ -216,6 +349,9 @@ Resources:
       Definition:
         IamActionDefinition:
           PolicyArn: !Ref BlockPolicy
+          Roles:
+            - !Ref ReviewRole
+            - !If [HasTaskRole, !Ref TaskRole, !Ref AWS::NoValue]
           Users:
             - !Ref ReviewerUser
       Subscribers:
@@ -223,9 +359,16 @@ Resources:
           Address: !Ref AlertTopic
 
 Outputs:
+  ReviewRoleArn:
+    Description: The role the review jobs assume
+    Value: !GetAtt ReviewRole.Arn
+  TaskRoleArn:
+    Condition: HasTaskRole
+    Description: The role a task's agent job assumes
+    Value: !GetAtt TaskRole.Arn
   UserName:
     Description: IAM user to create the long-term Bedrock API key for
     Value: !Ref ReviewerUser
   BlockPolicyArn:
-    Description: Detach this from the user to unblock reviews before the month ends
+    Description: Detach this from the roles and the user to unblock reviews before the month ends
     Value: !Ref BlockPolicy
