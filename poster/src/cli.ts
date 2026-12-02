@@ -25,6 +25,7 @@ import { prepare } from "./prepare.ts";
 import { modulesCommand, rulesPassPrepareCommand, sendCommand } from "./module-commands.ts";
 import { respond } from "./respond.ts";
 import { appendSummary, requireEnv, setOutputs, settings, type Settings } from "./settings.ts";
+import { taskGuardCommand } from "./task-commands.ts";
 import { redactSecrets } from "./text.ts";
 
 async function gate(s: Settings): Promise<void> {
@@ -82,6 +83,7 @@ function redact(args: string[]): void {
 const STANDALONE: Record<string, (args: string[]) => void | Promise<void>> = {
   redact,
   send: sendCommand,
+  "task-guard": () => taskGuardCommand(),
 };
 
 async function prepareCommand(s: Settings): Promise<void> {

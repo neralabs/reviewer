@@ -17,7 +17,8 @@
       "poster/src/gate.ts",
       "poster/src/check-policy.ts",
       "poster/src/task-config.ts",
-      "poster/src/task-paths.ts"
+      "poster/src/task-paths.ts",
+      "poster/src/task-guard.ts"
     ],
     "exclude": []
   },
