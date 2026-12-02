@@ -36,7 +36,7 @@ const NAME = /^[a-z][a-z0-9-]{0,40}$/;
 const SEGMENT = /^[A-Za-z0-9._@-]+$/;
 const ENV_NAME = /^[A-Z][A-Z0-9_]{0,63}$/;
 /** Variables a task file may not set: the runner's, the workflow's own and those that change how node or git run. */
-const RESERVED_ENV = /^(?:TASK_|GITHUB_|RUNNER_|ACTIONS_|AWS_|GIT_|NODE_|NPM_|CLAUDE_|ANTHROPIC_)|^(?:PATH|HOME|GH_TOKEN|GH_REPO|CI)$/;
+const RESERVED_ENV = /^(?:TASK_|GITHUB_|RUNNER_|ACTIONS_|AWS_|GIT_|NODE_|NPM_|CLAUDE_|ANTHROPIC_|LD_|DYLD_|PYTHON|PERL|RUBY)|^(?:PATH|HOME|GH_TOKEN|GH_REPO|CI|BASH_ENV|ENV|SHELLOPTS|BASHOPTS|PS4|IFS|CDPATH|JAVA_TOOL_OPTIONS|TMPDIR|SHELL)$/;
 const SUBJECT_FIELD = /\{([^}:]*)(?::(\d+))?\}/g;
 
 function fail(message: string): never {
@@ -84,6 +84,16 @@ function argKind(spelled: unknown): { kind: ArgKind; optional: boolean } {
   return { kind: { fileIn: folders }, optional };
 }
 
+/** A plan or export command: `node <path>`, the path relative and inside the repository, run from the trusted copy. */
+function nodeCommand(value: unknown, where: string): string {
+  const path = typeof value === "string" && value.startsWith("node ") ? value.slice("node ".length) : null;
+  if (path === null || !plainPath(path)) fail(`${where} must be node and a relative path inside the repository: ${JSON.stringify(value)}`);
+  return value as string;
+}
+
+/** The script a plan or export command runs: its path after `node `. */
+export const commandScript = (command: string): string => command.slice("node ".length);
+
 function modelCommand(value: unknown): ModelCommand {
   const command = object(value, "a model command", ["run", "args"]);
   if (!plainPath(command.run)) fail(`model command is not a relative path inside the repository: ${JSON.stringify(command.run)}`);
@@ -114,10 +124,12 @@ function packageJsonKeys(value: unknown): Record<string, PackageJsonKeyRule> {
   return Object.fromEntries(Object.entries(value).map(([name, rule]) => [name, keyRule(name, rule)]));
 }
 
-function env(value: unknown): Record<string, string> {
+/** The env pairs: each name the skill's name in capitals and an underscore first (RELEASE_PREP_ for release-prep). */
+function env(value: unknown, skill: string): Record<string, string> {
   if (value === null || typeof value !== "object" || Array.isArray(value)) fail("env must be an object");
+  const prefix = `${skill.toUpperCase().replaceAll("-", "_")}_`;
   for (const [key, name] of Object.entries(value)) {
-    if (!/^[A-Za-z][A-Za-z0-9_-]{0,63}$/.test(key) || typeof name !== "string" || !ENV_NAME.test(name) || RESERVED_ENV.test(name)) fail(`env.${key} must name a variable the task may set`);
+    if (!/^[A-Za-z][A-Za-z0-9_-]{0,63}$/.test(key) || typeof name !== "string" || !ENV_NAME.test(name) || RESERVED_ENV.test(name) || !name.startsWith(prefix) || name === prefix) fail(`env.${key} must name a variable the task may set, starting ${prefix}`);
   }
   return value as Record<string, string>;
 }
@@ -146,13 +158,14 @@ export function parseTaskConfig(markdown: string): TaskConfig {
     fail(`the block is not JSON: ${(error as Error).message}`);
   }
   const top = object(parsed, "the block", ["skill", "target", "editablePaths", "packageJsonKeys", "writable", "commands", "env", "comment", "commit"]);
+  const skill = text(top.skill, "skill", NAME);
   const target = object(top.target, "target", ["branch", "baseAuthor"]);
   const writable = object(top.writable, "writable", ["files", "folders", "subagentFolders"]);
   const commands = object(top.commands, "commands", ["plan", "export", "model"]);
   if (!Array.isArray(commands.model)) fail("commands.model must be a list");
   const theComment = comment(top.comment);
   return {
-    skill: text(top.skill, "skill", NAME),
+    skill,
     target: { branch: text(target.branch, "target.branch", /^(?!.*\.\.)[A-Za-z0-9._/-]+$/), baseAuthor: text(target.baseAuthor, "target.baseAuthor") },
     editablePaths: list(top.editablePaths, "editablePaths", plainGlob),
     packageJsonKeys: packageJsonKeys(top.packageJsonKeys),
@@ -161,8 +174,8 @@ export function parseTaskConfig(markdown: string): TaskConfig {
       folders: list(writable.folders, "writable", plainSegment),
       subagentFolders: list(writable.subagentFolders, "writable", plainSegment),
     },
-    commands: { plan: text(commands.plan, "commands.plan"), export: text(commands.export, "commands.export"), model: commands.model.map(modelCommand) },
-    env: env(top.env),
+    commands: { plan: nodeCommand(commands.plan, "commands.plan"), export: nodeCommand(commands.export, "commands.export"), model: commands.model.map(modelCommand) },
+    env: env(top.env, skill),
     comment: theComment,
     commit: { subject: subject(top.commit, theComment.state) },
   };

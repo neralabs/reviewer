@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { parseTaskConfig } from "../src/task-config.ts";
-import { toolRefusal, within } from "../src/task-guard.ts";
+import { allowRules, toolRefusal, within } from "../src/task-guard.ts";
 import { RELEASE_PREP, taskMarkdown } from "./task-fixture.ts";
 
 // Ported from rerail's tool-guard tests (test/scripts/release-prep-model.test.mjs, "toolRefusal"), with the forms read
@@ -178,4 +178,24 @@ test("the task-guard command exits 2 on a refusal and on input it cannot read, 0
   } finally {
     rmSync(folder, { recursive: true, force: true });
   }
+});
+
+test("allowRules: the rules dontAsk needs, from the task file's writable files and folders and model commands", () => {
+  const rules = allowRules(parseTaskConfig(taskMarkdown(RELEASE_PREP)), { work: "/w", out: "/o", trusted: "/t" });
+  assert.deepEqual(rules, [
+    "Read(//w/**)",
+    "Read(//o/**)",
+    "Edit(//o/baseline.md)",
+    "Edit(//o/status.md)",
+    "Edit(//o/findings/**)",
+    "Edit(//o/edits/**)",
+    "Edit(//o/undo/**)",
+    "Edit(//o/stale/**)",
+    "Bash(node /t/scripts/release/prep/apply.mjs:*)",
+    "Bash(node /t/scripts/release/prep/notes-check.mjs:*)",
+    "Bash(node /t/scripts/release/core-changelog-check.mjs:*)",
+    "Agent",
+    "SendMessage",
+  ]);
+  assert.throws(() => allowRules(parseTaskConfig(taskMarkdown(RELEASE_PREP)), { work: "/w", out: "/o, Bash(*)", trusted: "/t" }), /root/);
 });

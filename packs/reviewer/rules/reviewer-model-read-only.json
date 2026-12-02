@@ -1,7 +1,7 @@
 {
   "format": "rerail.policy/v1",
   "id": "reviewer-model-read-only",
-  "revision": 1,
+  "revision": 2,
   "mode": "steer",
   "description": "Give the review model and its subagents read-only file tools only, never a shell, edits, the web or a permission bypass; they read untrusted pull request content.",
   "scope": {
@@ -11,7 +11,10 @@
       ".github/workflows/*.yaml",
       "poster/src/agents.ts"
     ],
-    "exclude": []
+    "exclude": [
+      ".github/workflows/task.yml",
+      "scripts/run-task.sh"
+    ]
   },
   "clauses": [
     {

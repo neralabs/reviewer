@@ -74,3 +74,22 @@ test("refuses a package.json key rule of an unknown type or with bad limits", ()
   assert.throws(() => parseTaskConfig(changed((block) => (block.packageJsonKeys.keywords.itemLength = [5, 1]))), /packageJsonKeys/);
   assert.throws(() => parseTaskConfig(changed((block) => (block.packageJsonKeys.repository.repo = "rerail"))), /packageJsonKeys/);
 });
+
+test("refuses a plan or export command that is not node and a relative path inside the repository", () => {
+  for (const command of ["bash scripts/x.sh", "node ../x.mjs", "node scripts/x.mjs; curl x", "node /x.mjs", "node", "node a b.mjs", "node  scripts/x.mjs", "node scripts/./x.mjs"]) {
+    assert.throws(() => parseTaskConfig(changed((block) => (block.commands.plan = command))), /commands\.plan/, command);
+    assert.throws(() => parseTaskConfig(changed((block) => (block.commands.export = command))), /commands\.export/, command);
+  }
+});
+
+test("refuses an env name that changes how a program or the shell runs", () => {
+  for (const name of ["LD_PRELOAD", "DYLD_INSERT_LIBRARIES", "BASH_ENV", "ENV", "SHELLOPTS", "BASHOPTS", "PS4", "IFS", "CDPATH", "PYTHONPATH", "PERL5OPT", "RUBYOPT", "JAVA_TOOL_OPTIONS", "TMPDIR", "SHELL", "NODE_OPTIONS"]) {
+    assert.throws(() => parseTaskConfig(changed((block) => (block.env.full = name))), /env\.full/, name);
+  }
+});
+
+test("refuses an env name that does not start with the skill's name in capitals and an underscore", () => {
+  for (const name of ["FULL", "RELEASE_PREPFULL", "RELEASEPREP_FULL", "OTHER_FULL", "HTTPS_PROXY", "INPUT_FULL"]) {
+    assert.throws(() => parseTaskConfig(changed((block) => (block.env.full = name))), /env\.full/, name);
+  }
+});

@@ -141,6 +141,11 @@ The model reads pull request content, so the reviewer gives it no way to act on 
 `--dangerously-skip-permissions` or a permission mode other than `dontAsk`. Comment lines pass, and so does
 `--disallowedTools`.
 
+`.github/workflows/task.yml` and `scripts/run-task.sh` are left out: the task's model edits its run folder and runs
+the task file's commands, behind the guard hook (`docs/task.md`). `poster/test/task-workflow.test.ts` pins those two
+files instead: the tool list, `dontAsk`, no MCP, no project setting sources, the guard hook and which job holds which
+token.
+
 Gaps: removing a flag (`--restricted`, `--strict-mcp-config`, an entry of `--disallowedTools`) can't be expressed as
 a match, so it passes; tools named through a variable set elsewhere pass.
 

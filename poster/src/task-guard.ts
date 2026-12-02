@@ -145,3 +145,24 @@ export function toolRefusal(args: { tool: string; input: Input; roots: GuardRoot
   if (WRITE.has(tool)) return writeRefusal(input, roots, real, subagent, config);
   return `${tool} is not a tool the task runs`;
 }
+
+/** An absolute root the permission rules may name: no comma, space or parenthesis that could end a rule. */
+const RULE_ROOT = /^\/[A-Za-z0-9._/-]*[A-Za-z0-9._-]$/;
+
+/**
+ * The permission rules `--allowedTools` gives a task run, which dontAsk needs before it lets a call reach the guard:
+ * reads in the work tree and the run folder, edits to the task file's writable files and folders in the run folder,
+ * the model commands from the trusted copy, Agent and SendMessage. The guard still checks every call.
+ */
+export function allowRules(config: TaskConfig, roots: GuardRoots): string[] {
+  for (const root of [roots.work, roots.out, roots.trusted]) if (!RULE_ROOT.test(root)) throw new Error(`a root the rules name must be a plain absolute path: ${root}`);
+  return [
+    `Read(/${roots.work}/**)`,
+    `Read(/${roots.out}/**)`,
+    ...config.writable.files.map((file) => `Edit(/${roots.out}/${file})`),
+    ...config.writable.folders.map((folder) => `Edit(/${roots.out}/${folder}/**)`),
+    ...config.commands.model.map((command) => `Bash(node ${roots.trusted}/${command.run}:*)`),
+    "Agent",
+    "SendMessage",
+  ];
+}
