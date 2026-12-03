@@ -50,6 +50,14 @@ test("the agent job reads and assumes the model's role; the push job has no id-t
   assert.match(workflow, /\npermissions: \{\}\n/);
 });
 
+test("the model's role session lasts as long as the agent job may run", () => {
+  const agent = job("agent");
+  const minutes = Number(/\n {4}timeout-minutes: (\d+)\n/.exec(agent)?.[1]);
+  const assume = steps(agent).find((step) => step.includes("configure-aws-credentials")) ?? "";
+  const seconds = Number(/role-duration-seconds: (\d+)\n/.exec(assume)?.[1]);
+  assert.ok(seconds >= minutes * 60, `a ${seconds}s session ends before the job's ${minutes} minutes do`);
+});
+
 test("only the push job mints a token that writes, and for the caller repository only", () => {
   assert.doesNotMatch(job("agent"), /create-github-app-token|permission-contents: write/);
   const mint = steps(job("push")).find((step) => step.includes("create-github-app-token")) ?? "";

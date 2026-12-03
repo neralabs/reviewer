@@ -257,7 +257,9 @@ Secret: `REVIEWER_APP_PRIVATE_KEY` only, passed by name. The workflow takes no m
   the pull request, on the default branch.
 - **Permissions.** `contents: read`, `pull-requests: read`, `actions: read` and `id-token: write`.
 - **The AWS role.** A role whose trust policy accepts GitHub's OIDC tokens for the caller repository in `environment`,
-  allowed only to invoke the model ([configuration.md](configuration.md#amazon-bedrock)).
+  allowed only to invoke the model ([configuration.md](configuration.md#amazon-bedrock)). The agent job asks for a
+  three-hour session, as long as the job may run, so set the role's maximum session duration to three hours or more
+  (IAM's default is one): with less, the job fails when it assumes the role.
 - **A ruleset.** The app needs **Contents** read and write for the push job, so its key can mint a token that pushes
   to any repository it is installed on. In every such repository, add a ruleset that lets the app push only to
   `target.branch`, with force push allowed there: a run commits onto the base commit, which replaces the app's

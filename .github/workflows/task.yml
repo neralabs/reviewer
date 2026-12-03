@@ -226,6 +226,8 @@ jobs:
           MAX_TURNS: ${{ steps.plan-outputs.outputs.max_turns }}
         run: bash reviewer/scripts/run-task.sh probe
 
+      # The session lasts as long as the job may (timeout-minutes above): the default is one hour, and credentials
+      # that expire mid-run stop the model. The role's maximum session duration must allow it.
       - name: Assume the model's role
         if: steps.plan-outputs.outputs.run == 'model'
         uses: aws-actions/configure-aws-credentials@v5
@@ -233,6 +235,7 @@ jobs:
           role-to-assume: ${{ inputs.aws_role_arn }}
           aws-region: ${{ inputs.aws_region }}
           role-session-name: reviewer-task-${{ github.run_id }}
+          role-duration-seconds: 10800
 
       - name: Run the model
         if: steps.plan-outputs.outputs.run == 'model'

@@ -6,7 +6,8 @@
 # Before the first run (docs/task.md, "The caller's duties"):
 #   - the task file (task_file) and its skill (.claude/skills/<skill>/) on the default branch;
 #   - an IAM role whose trust policy accepts GitHub's OIDC tokens for this repository in `environment`, allowed only to
-#     invoke the model (docs/configuration.md, "Amazon Bedrock"), and its ARN as the variable REVIEWER_AWS_ROLE_ARN;
+#     invoke the model (docs/configuration.md, "Amazon Bedrock"), with a maximum session duration of three hours or
+#     more, and its ARN as the variable REVIEWER_AWS_ROLE_ARN;
 #   - a ruleset that lets the app push only to the task file's target.branch, with force push allowed there.
 name: Release prep
 
