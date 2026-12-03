@@ -4,9 +4,9 @@
 `.rerail/rules/` and rule packs. The `rerail` module ([modules/rerail/](../modules/rerail/)) runs it as one of the
 reviewer's [modules](modules.md): deterministic, no model, opt-in. Headless `rerail scan` is an internal-testing
 feature of Rerail; its output is the `rerail.scan/1` document described in Rerail's docs. From the Rerail release that
-makes it experimental ([neralabs/rerail#667](https://github.com/neralabs/rerail/pull/667)), a scan with no session is
-refused unless `RERAIL_EXPERIMENTAL_HEADLESS_SCAN=1`, so the module sets that variable for its scans, and for
-approving the packs `.rerail/packs.json` lists (Rerail reads that file only under it), and for nothing else.
+makes it experimental ([neralabs/rerail#667](https://github.com/neralabs/rerail/pull/667)) until 0.2.3, a scan with no
+session is refused unless `RERAIL_EXPERIMENTAL_HEADLESS_SCAN=1`, so the module sets that variable for its scans, and
+for approving the packs `.rerail/packs.json` lists (Rerail reads that file only under it), and for nothing else.
 
 ## Turning it on
 
@@ -82,11 +82,16 @@ In **diff mode** (a pull request):
 
    Rerail's own published packs need no approval. Rerail keeps these approvals in a throwaway Rerail home under
    `MODULE_HOME`.
+
+   Rerail 0.2.3 removed approval ([neralabs/rerail#1298](https://github.com/neralabs/rerail/pull/1298)): every rule
+   and pack runs in the mode it is set to, and `rerail rules approve` is an unknown action. When the first approval
+   is refused that way, the module approves nothing more and scans. `--rules-ref` alone then keeps the pull request's
+   rules and packs out of the scan.
 2. **The scan.** It scans the pull request:
    `rerail scan --scope git-diff --base <merge base> --rules-ref <base tip>`, plus `--pack <id>…` for the inputs' packs
    when they decide. With `--rules-ref`, the rules, the packs file and the `path` packs it lists come from the base
-   branch, so a pull request can't change the rules it is judged by. Approvals are bound to content, so a pack or rule
-   the pull request adds or edits runs unapproved, in `log`.
+   branch, so a pull request can't change the rules it is judged by. On a Rerail that approves rules, approvals are
+   bound to content, so a pack or rule the pull request adds or edits runs unapproved, in `log`.
 3. **New or existing.** It scans the merge base with the same rules, for the files the pull request touches that the
    base has (`--paths-from`): the ones it changed, deleted or renamed away. It marks each violation **new**, or
    **existing** if the merge base has one with the same fingerprint. The fingerprint is a hash of rule, path and
@@ -110,7 +115,8 @@ A pack path, in `.rerail/packs.json` or in `rerail_repo_packs`, must be relative
 ## Rule modes and blockers
 
 The rules pass sees only new findings. A new `error` or `warning` (a `block` or `steer` rule) is a blocker, and a
-`note` (a `log` rule) is a follow-up at most. On a fresh runner:
+`note` (a `log` rule) is a follow-up at most. On a fresh runner, with a Rerail that approves rules (0.2.2 and
+earlier):
 
 | Rules | Run at |
 | --- | --- |
@@ -118,6 +124,9 @@ The rules pass sees only new findings. A new `error` or `warning` (a `block` or 
 | The base branch's repository packs: `path` packs in `.rerail/packs.json` when the file decides, else `rerail_repo_packs` | Their own mode, once the module has approved them |
 | Rerail's own published packs: listed in `.rerail/packs.json` when the file decides, else `rerail_packs` | Their own mode; they need no approval |
 | Any other pack, such as a third party's published pack in `.rerail/packs.json` | `log`, so their violations are follow-ups at most |
+
+From Rerail 0.2.3, which has no approval, every rule and pack in the table runs in its own mode, a third party's pack
+included.
 
 ## Cost
 

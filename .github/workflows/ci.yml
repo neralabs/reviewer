@@ -92,7 +92,8 @@ jobs:
       - name: Test the rules against their cases
         run: packs/reviewer/test.sh
       # The module (modules/rerail/run.ts) in repository mode, with rerail_packs and rerail_repo_packs empty, so the
-      # packs .rerail/packs.json lists decide: no --pack, packs/reviewer approved from this checkout. A Rerail that
+      # packs .rerail/packs.json lists decide: no --pack, packs/reviewer approved from this checkout on a Rerail that
+      # approves rules (0.2.3 has no approval and runs every pack in its own mode). A Rerail that
       # doesn't read that file (0.1.5 doesn't) would run no pack then, so it gets packs/reviewer as rerail_repo_packs.
       - name: Scan with the Rerail module
         run: |
@@ -122,8 +123,8 @@ jobs:
               | "| \(.source.packId // "") | \($id) | \(.mode) | \([$v[] | select(.ruleId == $id)] | length) |"' "$scan"
           } | tee -a "$GITHUB_STEP_SUMMARY"
           jq -r '.violations[] | "::warning file=\(.path),line=\(.start.line // 1)::\(.ruleId): \(.message)"' "$scan"
-          # Fails when the scan didn't complete, packs/reviewer didn't run, or its approval didn't bind and it ran in
-          # Log. Other packs' rules keep their own modes, Log included.
+          # Fails when the scan didn't complete, packs/reviewer didn't run, or it ran in Log (on a Rerail that
+          # approves rules, its approval didn't bind). Other packs' rules keep their own modes, Log included.
           jq -e '.status == "completed" and (.failures | length) == 0
             and ([.rules[] | select(.source.packId == "reviewer")] | length) > 0
             and ([.rules[] | select(.source.packId == "reviewer" and .mode == "log")] | length) == 0' "$scan" >/dev/null

@@ -77,12 +77,17 @@ test("a repository pack path resolves only inside the base checkout", () => {
  * Logs every call; prints the fixture for a git-diff scan (with FAKE_HEAD_CLEAN, the fixture with no violations) and
  * one of its violations for the other scans. With FAKE_READS_PACKS_FILE it reports the packs it ran, as a Rerail that
  * reads `.rerail/packs.json` does (#736); with FAKE_REFUSES_PACK_WITH_FILE it also refuses --pack where the scanned
- * tree has that file, as one before #829 does.
+ * tree has that file, as one before #829 does. With FAKE_APPROVE_ERROR it fails `rules approve` with that message, as
+ * Rerail 0.2.3, which has no approval (neralabs/rerail#1298), does with NO_APPROVAL's.
  */
 const FAKE_RERAIL = `
 const fs = require("node:fs");
 const args = process.argv.slice(2);
 fs.appendFileSync(process.env.FAKE_LOG, JSON.stringify({ cwd: process.cwd(), args, headless: process.env.RERAIL_EXPERIMENTAL_HEADLESS_SCAN ?? null }) + "\\n");
+if (args[0] === "rules" && args[1] === "approve" && process.env.FAKE_APPROVE_ERROR) {
+  process.stderr.write(process.env.FAKE_APPROVE_ERROR);
+  process.exit(1);
+}
 if (args[0] !== "scan") process.exit(0);
 if (process.env.FAKE_REFUSES_PACK_WITH_FILE && args.includes("--pack") && fs.existsSync(".rerail/packs.json")) {
   process.stderr.write("--pack: this repository lists its packs in .rerail/packs.json; add them there instead");
@@ -98,6 +103,8 @@ process.stdout.write(JSON.stringify({ ...head, ...(scope === "git-diff" ? {} : {
 /** A Rerail that reads `.rerail/packs.json` and takes --pack beside it (#829), and one that refuses it (#736 only). */
 const READS_FILE = { FAKE_READS_PACKS_FILE: "1" };
 const REFUSES_PACK = { FAKE_READS_PACKS_FILE: "1", FAKE_REFUSES_PACK_WITH_FILE: "1" };
+/** What Rerail 0.2.3 answers `rules approve` with: approval is gone (neralabs/rerail#1298). */
+const NO_APPROVAL = { FAKE_APPROVE_ERROR: "rerail: Unknown rules action: approve\n\nUsage:\n  rerail setup" };
 
 /**
  * A repository whose main has a pack and a rule, and a PR that renames the pack and adds its own pack and rule, laid
@@ -348,6 +355,38 @@ test("with .rerail/packs.json, an input set and a Rerail that doesn't read the f
     withFake(bin, log, () => scan(env));
     const head = calls(log).filter((c) => c.args[0] === "scan")[1]!;
     assert.deepEqual(head.args.slice(5), ["--rules-ref", env.baseSha, "--pack", "typescript", "--pack", "team", "--json"]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a Rerail without approval is asked once and approves nothing more; the scans run with the base's rules", () => {
+  for (const { packsFile, fakeEnv, attempted } of [
+    // The file decides: the first listed pack's approval is refused, so neither .rerail/rules/ rule is asked for.
+    { packsFile: LISTED, fakeEnv: { ...READS_FILE, ...NO_APPROVAL }, attempted: [["rules", "approve", "@team/rerail-pack-team"]] },
+    // The inputs decide: the pack is still added, for --pack, but nothing after the refused approval is approved.
+    { packsFile: undefined, fakeEnv: NO_APPROVAL, attempted: [["packs", "add"], ["rules", "approve", "@team/rerail-pack-team"]] },
+  ]) {
+    const { root, env, bin, log } = workspace({ packsFile });
+    try {
+      withFake(bin, log, () => scan(packsFile ? { ...env, packs: [], repoPacks: [] } : env), fakeEnv);
+      const all = calls(log);
+      assert.deepEqual(all.filter((c) => c.args[0] !== "scan").map((c) => c.args.slice(0, c.args[0] === "packs" ? 2 : 3)), attempted);
+      const head = all.filter((c) => c.args[0] === "scan").find((c) => realpathSync(c.cwd) === realpathSync(env.checkout));
+      assert.ok(head?.args.includes("--rules-ref") && head.args.includes(env.baseSha));
+      const result = JSON.parse(readFileSync(join(env.out, "results.json"), "utf8")) as { status: string };
+      assert.equal(result.status, "completed");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
+});
+
+test("any other refused approval still fails the module, with Rerail's message", () => {
+  const { root, env, bin, log } = workspace({ packsFile: LISTED });
+  try {
+    const refused = { ...READS_FILE, FAKE_APPROVE_ERROR: "rerail: @team/rerail-pack-team is no rule or pack waiting for approval here" };
+    assert.throws(() => withFake(bin, log, () => scan({ ...env, packs: [], repoPacks: [] }), refused), /rerail rules approve failed \(exit 1\): rerail: @team\/rerail-pack-team is no rule or pack waiting/);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
