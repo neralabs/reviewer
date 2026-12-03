@@ -1,0 +1,362 @@
+# The task workflow (docs/task.md): a model run that edits files on one pull request's branch, for a task a caller
+# repository describes in a task file on its default branch. Two jobs:
+#   - agent (read-only token, the model's AWS role): reads the task file and the pull request, keeps a trusted copy of
+#     the run commit, checks the pull request's head out as the work tree, runs the task file's plan command, the model
+#     (run-task.sh) and the export command, and hands the push set, kept set and status on as an artifact and the
+#     state as job outputs. Nothing it holds can write to the repository.
+#   - push (the app's token): runs only Reviewer's code at reviewer_ref. task-push reads the task file and the pull
+#     request again itself, applies the push set to the base commit under the task file's path rules, commits as the
+#     app's bot, pushes with a lease on the head it read, writes the task comment, and keeps the kept set for the next
+#     run.
+# The caller sets concurrency: one run at a time per task, never cancelled (docs/task.md, "Calling it").
+
+name: task
+
+on:
+  workflow_call:
+    inputs:
+      task_file:
+        description: Path of the task file in the caller repository, read from its default branch (e.g. .github/release-prep.md).
+        required: true
+        type: string
+      reviewer_ref:
+        description: Ref of neralabs/reviewer to run, the same tag or sha as the @ref in `uses:`. Required, so a pinned caller never runs main's code where the push job holds a token that writes.
+        required: true
+        type: string
+      app_client_id:
+        description: Client ID of the GitHub App the push job writes as (vars.REVIEWER_APP_CLIENT_ID).
+        required: true
+        type: string
+      provider:
+        description: The model provider. Only bedrock in this version.
+        required: false
+        type: string
+        default: bedrock
+      model:
+        description: A pinned model id or Bedrock inference profile.
+        required: true
+        type: string
+      aws_region:
+        description: AWS region of the Bedrock model.
+        required: false
+        type: string
+        default: us-east-1
+      aws_role_arn:
+        description: The IAM role the agent job assumes through GitHub's OIDC provider to invoke the model.
+        required: true
+        type: string
+      environment:
+        description: The GitHub environment both jobs run in; the role's trust policy names it.
+        required: true
+        type: string
+      max_budget_usd:
+        description: The model run's spending cap, in US dollars.
+        required: false
+        type: string
+        default: "20"
+      max_turns:
+        description: The model run's turn cap; the plan command's task.json may lower it.
+        required: false
+        type: number
+        default: 800
+      claude_code_version:
+        description: The Claude Code release to install (2.1.295 or later, for the guard's onFailure).
+        required: false
+        type: string
+        default: 2.1.299
+      inputs_json:
+        description: A JSON object of the caller's inputs; each key the task file's env names reaches the commands as that variable.
+        required: false
+        type: string
+        default: "{}"
+    secrets:
+      REVIEWER_APP_PRIVATE_KEY:
+        description: Private key of the GitHub App the push job writes as.
+        required: true
+
+permissions: {}
+
+env:
+  NODE_VERSION: "24"
+
+jobs:
+  agent:
+    name: Run the task
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    environment: ${{ inputs.environment }}
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: read
+      id-token: write
+    outputs:
+      pull: ${{ steps.start.outputs.pull }}
+      head: ${{ steps.start.outputs.head }}
+      run: ${{ steps.plan-outputs.outputs.run }}
+      note: ${{ steps.plan-outputs.outputs.note }}
+      state: ${{ steps.plan-outputs.outputs.state }}
+      result: ${{ steps.result-outputs.outputs.result }}
+    steps:
+      - name: Refuse a provider this version does not run
+        if: inputs.provider != 'bedrock'
+        env:
+          PROVIDER: ${{ inputs.provider }}
+        run: |
+          echo "::error::The task workflow runs the model on Bedrock only; provider '${PROVIDER}' is not supported."
+          exit 1
+
+      - name: Check out the caller at the run commit
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          path: work
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check out Reviewer
+        uses: actions/checkout@v7
+        with:
+          repository: neralabs/reviewer
+          ref: ${{ inputs.reviewer_ref }}
+          path: reviewer
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      # The run commit's trusted copy runs the task's commands, so it must be on the default branch: a caller started
+      # from another branch (a dispatch on a feature branch) runs nothing.
+      - name: Refuse a run commit not on the default branch
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          git -C work merge-base --is-ancestor HEAD "refs/remotes/origin/${DEFAULT_BRANCH}" ||
+            { echo "::error::The run commit is not on ${DEFAULT_BRANCH}; the task runs only from it."; exit 1; }
+
+      # Fixed paths, the contract's (docs/task.md); later steps and the guard read them from the environment.
+      - name: Name the task's folders
+        run: |
+          {
+            echo "TASK_WORK=${GITHUB_WORKSPACE}/work"
+            echo "TASK_TRUSTED=${RUNNER_TEMP}/task-trusted"
+            echo "TASK_OUT=${RUNNER_TEMP}/task-out"
+            echo "TASK_EXPORT=${RUNNER_TEMP}/task-export"
+            echo "TASK_CONFIG=${RUNNER_TEMP}/task-file.md"
+          } >>"$GITHUB_ENV"
+
+      # Reads the task file from the run commit, before the work tree moves to the pull request's head; sets the
+      # outputs, and adds the task file's env pairs from inputs_json to the job's environment.
+      - name: Read the task file and the pull request
+        id: start
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          TASK_FILE: ${{ inputs.task_file }}
+          INPUTS_JSON: ${{ inputs.inputs_json }}
+        run: node reviewer/poster/src/cli.ts task-start
+
+      - name: Download the previous run's kept set
+        if: steps.start.outputs.previous_run != ''
+        uses: actions/download-artifact@v8
+        with:
+          name: task-kept
+          run-id: ${{ steps.start.outputs.previous_run }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/task-previous
+
+      # The trusted copy is the run commit, outside the work tree; its install runs no package script. The work tree
+      # then moves to the pull request's head, fetched with the read-only token in the environment, never in git's
+      # arguments or config.
+      - name: Keep a trusted copy and check out the pull request's head
+        if: steps.start.outputs.pull != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TASK_PULL: ${{ steps.start.outputs.pull }}
+          TASK_HEAD: ${{ steps.start.outputs.head }}
+          PREVIOUS_RUN: ${{ steps.start.outputs.previous_run }}
+        run: |
+          set -euo pipefail
+          git -C "$TASK_WORK" worktree add --quiet --detach "$TASK_TRUSTED" HEAD
+          if [ -f "$TASK_TRUSTED/package-lock.json" ]; then (cd "$TASK_TRUSTED" && npm ci --ignore-scripts); fi
+          GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.${GITHUB_SERVER_URL}/.extraheader" \
+            GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)" \
+            git -C "$TASK_WORK" fetch --quiet --no-tags origin "$TASK_HEAD"
+          git -C "$TASK_WORK" checkout --quiet --detach "$TASK_HEAD"
+          mkdir -p "$TASK_OUT" "$TASK_EXPORT"
+          {
+            echo "TASK_PULL=${TASK_PULL}"
+            echo "TASK_HEAD=${TASK_HEAD}"
+            if [ -n "$PREVIOUS_RUN" ]; then echo "TASK_PREVIOUS=${RUNNER_TEMP}/task-previous"; else echo "TASK_PREVIOUS="; fi
+          } >>"$GITHUB_ENV"
+
+      - name: Plan the run
+        if: steps.start.outputs.pull != ''
+        working-directory: work
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PLAN_SCRIPT: ${{ steps.start.outputs.plan_script }}
+        run: node "$TASK_TRUSTED/$PLAN_SCRIPT"
+
+      # Before the model starts, so it cannot change the plan.
+      - name: Hand the plan on
+        id: plan-outputs
+        if: steps.start.outputs.pull != ''
+        env:
+          MAX_TURNS: ${{ inputs.max_turns }}
+        run: node reviewer/poster/src/cli.ts task-plan-outputs "$TASK_OUT/task.json"
+
+      - name: Install Claude Code
+        if: steps.plan-outputs.outputs.run == 'model'
+        env:
+          CLAUDE_CODE_VERSION: ${{ inputs.claude_code_version }}
+        # Scripts stay on: the package's pinned postinstall copies the native binary over a placeholder.
+        run: |
+          npm install --global "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}"
+          claude --version
+
+      - name: Prove the work tree's .claude/ loads nothing
+        if: steps.plan-outputs.outputs.run == 'model'
+        env:
+          TASK_SKILL: ${{ steps.start.outputs.skill }}
+          MODEL: ${{ inputs.model }}
+          MAX_BUDGET_USD: ${{ inputs.max_budget_usd }}
+          MAX_TURNS: ${{ steps.plan-outputs.outputs.max_turns }}
+        run: bash reviewer/scripts/run-task.sh probe
+
+      # The session lasts as long as the job may (timeout-minutes above): the default is one hour, and credentials
+      # that expire mid-run stop the model. The role's maximum session duration must allow it.
+      - name: Assume the model's role
+        if: steps.plan-outputs.outputs.run == 'model'
+        uses: aws-actions/configure-aws-credentials@v5
+        with:
+          role-to-assume: ${{ inputs.aws_role_arn }}
+          aws-region: ${{ inputs.aws_region }}
+          role-session-name: reviewer-task-${{ github.run_id }}
+          role-duration-seconds: 10800
+
+      - name: Run the model
+        if: steps.plan-outputs.outputs.run == 'model'
+        env:
+          TASK_SKILL: ${{ steps.start.outputs.skill }}
+          MODEL: ${{ inputs.model }}
+          MAX_BUDGET_USD: ${{ inputs.max_budget_usd }}
+          MAX_TURNS: ${{ steps.plan-outputs.outputs.max_turns }}
+        run: bash reviewer/scripts/run-task.sh
+
+      # The transcript isn't masked like the step log, and it holds raw tool results. If redaction fails, nothing is kept.
+      - name: Redact the Claude Code session
+        if: always() && steps.plan-outputs.outputs.run == 'model'
+        run: |
+          node reviewer/poster/src/cli.ts redact "$RUNNER_TEMP/task-transcript/transcript.jsonl" "$RUNNER_TEMP/task-transcript/transcript.md" ||
+            { echo "::warning::Could not redact the session transcript, so it is not kept."; rm -f "$RUNNER_TEMP/task-transcript/transcript.jsonl" "$RUNNER_TEMP/task-transcript/transcript.md"; }
+
+      - name: Keep the Claude Code session
+        if: always() && steps.plan-outputs.outputs.run == 'model'
+        uses: actions/upload-artifact@v7
+        with:
+          name: task-transcript
+          path: |
+            ${{ runner.temp }}/task-transcript/transcript.md
+            ${{ runner.temp }}/task-transcript/transcript.jsonl
+          retention-days: 14
+          if-no-files-found: ignore
+
+      - name: Export the push set
+        if: steps.plan-outputs.outputs.run == 'model' || steps.plan-outputs.outputs.run == 'apply'
+        working-directory: work
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          EXPORT_SCRIPT: ${{ steps.start.outputs.export_script }}
+        run: node "$TASK_TRUSTED/$EXPORT_SCRIPT"
+
+      - name: Hand the result on
+        id: result-outputs
+        if: steps.plan-outputs.outputs.run == 'model' || steps.plan-outputs.outputs.run == 'apply'
+        env:
+          TASK_STATE: ${{ steps.plan-outputs.outputs.state }}
+        run: node reviewer/poster/src/cli.ts task-result-outputs "$TASK_EXPORT/result.json"
+
+      - name: Hand the push set to the push job
+        if: steps.plan-outputs.outputs.run == 'model' || steps.plan-outputs.outputs.run == 'apply'
+        uses: actions/upload-artifact@v7
+        with:
+          name: task-agent
+          path: |
+            ${{ runner.temp }}/task-export/push.json
+            ${{ runner.temp }}/task-export/kept.json
+            ${{ runner.temp }}/task-export/status.md
+          retention-days: 3
+          if-no-files-found: error
+
+  push:
+    name: Push and write the comment
+    needs: agent
+    if: needs.agent.outputs.pull != '' && (needs.agent.outputs.run == 'model' || needs.agent.outputs.run == 'apply' || needs.agent.outputs.note != '')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: ${{ inputs.environment }}
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      # Reviewer's own code at the pinned ref, never the caller's: this job holds the token that writes.
+      - uses: actions/checkout@v7
+        with:
+          repository: neralabs/reviewer
+          ref: ${{ inputs.reviewer_ref }}
+          path: reviewer
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Mint the neralabs-reviewer token
+        id: app-token
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ inputs.app_client_id }}
+          private-key: ${{ secrets.REVIEWER_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+          permission-pull-requests: write
+
+      - name: Download the agent job's push set
+        if: needs.agent.outputs.run == 'model' || needs.agent.outputs.run == 'apply'
+        uses: actions/download-artifact@v8
+        with:
+          name: task-agent
+          path: ${{ runner.temp }}/task-agent
+
+      # The agent job's outputs are data: task-push checks each before it writes anything.
+      - name: Apply the push set, push it and write the comment
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          APP_TOKEN: ${{ steps.app-token.outputs.token }}
+          REVIEWER_BOT_LOGIN: ${{ steps.app-token.outputs.app-slug }}[bot]
+          TASK_FILE: ${{ inputs.task_file }}
+          TASK_RUN: ${{ needs.agent.outputs.run }}
+          TASK_NOTE: ${{ needs.agent.outputs.note }}
+          TASK_STATE: ${{ needs.agent.outputs.state }}
+          TASK_RESULT: ${{ needs.agent.outputs.result }}
+          TASK_PULL: ${{ needs.agent.outputs.pull }}
+          TASK_HEAD: ${{ needs.agent.outputs.head }}
+        run: node reviewer/poster/src/cli.ts task-push "$RUNNER_TEMP/task-agent" "$RUNNER_TEMP/task-kept"
+
+      # task-push writes the kept set before the comment, so it is kept even when the comment failed. A failed run's
+      # set is never read back: the next run takes the newest successful run's.
+      - name: Keep the kept set for the next run
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: task-kept
+          path: |
+            ${{ runner.temp }}/task-kept/edits.json
+            ${{ runner.temp }}/task-kept/status.md
+          retention-days: 90
+          if-no-files-found: ignore

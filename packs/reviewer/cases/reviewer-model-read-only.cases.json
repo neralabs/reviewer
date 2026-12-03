@@ -19,6 +19,10 @@
     {
       "path": "poster/src/agents.ts",
       "content": "export const SUBAGENT_TOOLS = [\"Read\", \"Grep\", \"Glob\", \"Edit\"];\n"
+    },
+    {
+      "path": ".github/workflows/task-caller.yml",
+      "content": "jobs:\n  agent:\n    steps:\n      - env:\n          ALLOWED_TOOLS: Read,Bash\n        run: bash reviewer/scripts/run-claude.sh\n"
     }
   ],
   "passed": [
@@ -33,6 +37,14 @@
     {
       "path": "poster/src/agents.ts",
       "content": "export const SUBAGENT_TOOLS = [\"Read\", \"Grep\", \"Glob\"];\nconst PREAMBLE = \"There is no shell: no Bash, no Edit, no Write.\";\n"
+    },
+    {
+      "path": "scripts/run-task.sh",
+      "content": "#!/usr/bin/env bash\n# The task's model edits its run folder and runs the task file's commands, behind the guard hook.\nclaude -p \"/task:$TASK_SKILL $TASK_OUT\" --permission-mode dontAsk --allowedTools \"Edit(//out/**),Bash(node /trusted/plan.mjs:*)\"\n"
+    },
+    {
+      "path": ".github/workflows/task.yml",
+      "content": "jobs:\n  agent:\n    steps:\n      - env:\n          ALLOWED_TOOLS: Read,Edit,Bash\n        run: bash reviewer/scripts/run-task.sh\n"
     }
   ]
 }

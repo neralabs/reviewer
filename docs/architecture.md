@@ -2,7 +2,7 @@
 
 The reviewer is a reusable GitHub Actions workflow, `.github/workflows/review.yml`. A target repository calls it from a small caller workflow (`templates/caller.yml`). Each run reviews one pull request, or answers one command, and exits. It keeps no state outside GitHub: what it needs from earlier reviews is read back from its own review comments.
 
-For the threat model behind these choices, see [security-model.md](security-model.md). For inputs and settings, see [configuration.md](configuration.md).
+For the threat model behind these choices, see [security-model.md](security-model.md). For inputs and settings, see [configuration.md](configuration.md). The task workflow, `.github/workflows/task.yml`, which runs a model task that edits a pull request's branch, is described in [task.md](task.md).
 
 ## Activation
 
@@ -31,7 +31,7 @@ Concurrency is per job, not per workflow, so an ordinary comment never cancels a
 | Job | Credentials | What it does |
 |---|---|---|
 | gate | `GITHUB_TOKEN` (`pull-requests: read`) | Checks out the reviewer source at `reviewer_ref`, parses the event, checks the trigger and the sender's permission. Outputs a mode: `review`, `rereview`, `help`, `stop`, `scan` (a `schedule` or `workflow_dispatch` from the caller, with modules) or `skip`. Hands the source and its decision to later jobs as an artifact. |
-| review | `GITHUB_TOKEN` (read: contents, pull requests, checks, statuses, actions) for `prepare`; the chosen provider's key in the Claude Code step only | Checks out the PR head as data; `prepare` builds the context bundle; runs Claude Code with the review skill; uploads `findings.json`, the run manifest and the redacted session transcript. |
+| review | `GITHUB_TOKEN` (read: contents, pull requests, checks, statuses, actions) for `prepare`; the chosen provider's credential in the Claude Code step only: on Bedrock, the role assumed through OIDC (`id-token: write`), or the key on a run Dependabot started | Checks out the PR head as data; `prepare` builds the context bundle; runs Claude Code with the review skill; uploads `findings.json`, the run manifest and the redacted session transcript. |
 | modules | `GITHUB_TOKEN` (`contents: read`) for the checkout; each module's own inputs | Only with `modules`. Runs the [modules](modules.md), in parallel with review: in diff mode on a pull request, in repository mode in a scan. Never fails the review: a module's failure is recorded in its result. |
 | rules-pass | as review, with its own budget (`rules_pass_budget_usd`) | Only when the modules found something new. A second, smaller model step that reads only the review's findings and the modules' new findings, and recommends what to add, what overlaps, and what is a false positive. |
 | send | `RESULTS_SINK_URL` and `RESULTS_SINK_TOKEN` only | Only with `send_results`. Posts the modules' results to the caller's results sink. |
@@ -115,7 +115,7 @@ claude -p "$(cat context/prompt.md)" \
 - **Subagents run in the foreground** (`CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1`), so each Agent call returns its report and the session ends when the review does.
 - **Subagents** come from `agents/`: ECC reviewer agents, vendored unchanged, given read-only tools and a note that there is no shell.
 - **The skill** is passed as a system prompt addition, so CI doesn't depend on skill discovery. `skill/review/` is still a normal skill for local use.
-- **One credential.** The step gets only the chosen provider's key; `run-claude.sh` checks the provider, key and region pairing and unsets the other provider's variables.
+- **One credential.** The step gets only the chosen provider's credential. On Bedrock, `REVIEWER_BEDROCK_AUTH` says which: `role`, the credentials the step before assumed through OIDC, or `key`, the Bedrock API key, on a run Dependabot started. `run-claude.sh` checks the provider, credential and region pairing, unsets every other credential variable, and drops the OIDC request variables, so the model's process can't request a token.
 
 The session is streamed to the step log, and written to `transcript.jsonl` (raw) and `transcript.md` (readable). A separate step redacts both, also when the review fails or times out, and uploads them as the `reviewer-transcript` artifact for 14 days. If redaction fails, neither file is uploaded.
 

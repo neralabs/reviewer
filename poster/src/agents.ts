@@ -49,3 +49,38 @@ export function buildAgents(dir: string): Record<string, AgentDefinition> {
   }
   return agents;
 }
+
+/** A task's agent, as Claude Code's --agents takes it: the fields its frontmatter sets, nothing added. */
+interface TaskAgentDefinition {
+  description: string;
+  prompt: string;
+  tools?: string[];
+  model?: string;
+  maxTurns?: number;
+}
+
+/**
+ * The --agents JSON for a task run from the trusted copy's `.claude/agents/*.md`, each agent as its file writes it:
+ * name, description, body, and the tools, model and maxTurns its frontmatter sets. Passed this way rather than loaded
+ * as project agents, so the agents of the work tree the model edits never load (docs/task.md).
+ */
+export function taskAgents(dir: string): Record<string, TaskAgentDefinition> {
+  const agents: Record<string, TaskAgentDefinition> = {};
+  for (const file of readdirSync(dir).filter((f) => f.endsWith(".md") && f !== "README.md").sort()) {
+    const markdown = readFileSync(join(dir, file), "utf8");
+    const { name, description, body } = parseAgent(markdown);
+    const field = (key: string) => new RegExp(`^${key}:\\s*(.*)$`, "m").exec(/^---\n([\s\S]*?)\n---/.exec(markdown)?.[1] ?? "")?.[1]?.trim();
+    const agent: TaskAgentDefinition = { description, prompt: body };
+    const tools = field("tools");
+    if (tools) agent.tools = tools.split(",").map((tool) => tool.trim());
+    const model = field("model");
+    if (model) agent.model = model;
+    const turns = field("maxTurns");
+    if (turns !== undefined) {
+      if (!/^[1-9]\d{0,3}$/.test(turns)) throw new Error(`${file}: maxTurns must be a whole number, not ${turns}`);
+      agent.maxTurns = Number(turns);
+    }
+    agents[name] = agent;
+  }
+  return agents;
+}

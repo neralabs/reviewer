@@ -14,7 +14,7 @@
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { buildAgents } from "./agents.ts";
+import { buildAgents, taskAgents } from "./agents.ts";
 import { listReviews } from "./bot-history.ts";
 import { ciAt, ownCheckSuite } from "./ci.ts";
 import { checkCommand } from "./check.ts";
@@ -25,6 +25,8 @@ import { prepare } from "./prepare.ts";
 import { modulesCommand, rulesPassPrepareCommand, sendCommand } from "./module-commands.ts";
 import { respond } from "./respond.ts";
 import { appendSummary, requireEnv, setOutputs, settings, type Settings } from "./settings.ts";
+import { taskAllowedCommand, taskGuardCommand, taskPlanOutputsCommand, taskResultOutputsCommand, taskStartCommand } from "./task-commands.ts";
+import { taskPushCommand } from "./task-push.ts";
 import { redactSecrets } from "./text.ts";
 
 async function gate(s: Settings): Promise<void> {
@@ -82,6 +84,12 @@ function redact(args: string[]): void {
 const STANDALONE: Record<string, (args: string[]) => void | Promise<void>> = {
   redact,
   send: sendCommand,
+  "task-guard": () => taskGuardCommand(),
+  "task-allowed": () => taskAllowedCommand(),
+  // The trusted copy's agents as written; a task with no .claude/agents gets none.
+  "task-agents": ([dir, out]) => writeFileSync(need(out, "task-agents <dir> <out.json>"), JSON.stringify(existsSync(need(dir, "task-agents <dir> <out.json>")) ? taskAgents(dir!) : {}, null, 2)),
+  "task-plan-outputs": ([path]) => taskPlanOutputsCommand(need(path, "task-plan-outputs <task.json>")),
+  "task-result-outputs": ([path]) => taskResultOutputsCommand(need(path, "task-result-outputs <result.json>")),
 };
 
 async function prepareCommand(s: Settings): Promise<void> {
@@ -108,6 +116,8 @@ const WITH_SETTINGS: Record<string, (s: Settings, args: string[]) => void | Prom
   respond: (s, [mode]) => respond(s, need(mode, "respond <mode>")),
   "check-gate": (s) => checkGate(s),
   check: (s) => checkCommand(s),
+  "task-start": (s) => taskStartCommand(s),
+  "task-push": (s, [agentDir, keptDir]) => taskPushCommand(s, need(agentDir, "task-push <agent-dir> <kept-out-dir>"), need(keptDir, "task-push <agent-dir> <kept-out-dir>")),
 };
 
 async function main(): Promise<void> {

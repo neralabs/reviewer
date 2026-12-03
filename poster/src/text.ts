@@ -8,7 +8,7 @@ const SECRET_PATTERNS: readonly RegExp[] = [
   /\bgh[pousr]_[A-Za-z0-9]{20,}/g,
   /\bgithub_pat_[A-Za-z0-9_]{20,}/g,
   /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g,
-  // The review job's one secret, AWS_BEARER_TOKEN_BEDROCK: a Bedrock API key, long-term (ABSK…) or short-term.
+  // The Bedrock API key (AWS_BEARER_TOKEN_BEDROCK, Dependabot's runs): long-term (ABSK…) or short-term.
   // No leading \b on these: in transcript.jsonl a value often follows an escape, as in "\nABSK…" or, for a
   // dumped /proc/self/environ, "\u0000ABSK…", where the letter or digit before it hides the word boundary.
   /ABSK[A-Za-z0-9+/=]{20,}/g,
@@ -16,6 +16,10 @@ const SECRET_PATTERNS: readonly RegExp[] = [
   /(?:AKIA|ASIA)[A-Z0-9]{16}(?![A-Z0-9])/g,
   // Only the value after aws_secret_access_key (env, ini or JSON, raw or JSON-escaped), so the text still says what was there.
   /(?<=aws_secret_access_key\\?["']?\s*[:=]\s*\\?["']?)[A-Za-z0-9+/=]{20,}/gi,
+  // The role's session token (the review and task jobs assume a role through OIDC): after its name, and by the
+  // shape an STS session token starts with wherever it appears.
+  /(?<=aws_session_token\\?["']?\s*[:=]\s*\\?["']?)[A-Za-z0-9+/=]{20,}/gi,
+  /(?:IQoJb3JpZ2lu|FwoGZXIvYXdz)[A-Za-z0-9+/=]{20,}/g,
 ];
 
 export function redactSecrets(text: string): string {

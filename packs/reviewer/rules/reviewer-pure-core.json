@@ -1,7 +1,7 @@
 {
   "format": "rerail.policy/v1",
   "id": "reviewer-pure-core",
-  "revision": 1,
+  "revision": 3,
   "mode": "steer",
   "description": "Keep the poster's decision modules pure, with no file, process, network or environment access; the commands do the I/O and pass the data in.",
   "scope": {
@@ -15,7 +15,12 @@
       "poster/src/render.ts",
       "poster/src/review-config.ts",
       "poster/src/gate.ts",
-      "poster/src/check-policy.ts"
+      "poster/src/check-policy.ts",
+      "poster/src/task-config.ts",
+      "poster/src/task-paths.ts",
+      "poster/src/task-guard.ts",
+      "poster/src/task-state.ts",
+      "poster/src/task-pushset.ts"
     ],
     "exclude": []
   },
@@ -34,7 +39,7 @@
                 "kind": "template_string"
               }
             ],
-            "regex": "^[\"'`](?:(?:node:)?(?:fs|fs/promises|child_process|net|http|https|http2|dns|dns/promises|os|tls|dgram|worker_threads|readline|readline/promises|cluster|process|vm|inspector)|\\./(?:github|settings|bot-history|ci|modules|sink|agents|prepare|post|respond|check|module-commands|cli|findings|rules-pass)\\.ts)[\"'`]$",
+            "regex": "^[\"'`](?:(?:node:)?(?:fs|fs/promises|child_process|net|http|https|http2|dns|dns/promises|os|tls|dgram|worker_threads|readline|readline/promises|cluster|process|vm|inspector)|\\./(?:github|settings|bot-history|ci|modules|sink|agents|prepare|post|respond|check|module-commands|cli|findings|rules-pass|task-push|task-commands)\\.ts)[\"'`]$",
             "inside": {
               "any": [
                 {

@@ -49,6 +49,17 @@ test("the Bedrock key and AWS credentials are redacted, in prose and in a JSON t
   assert.match(JSON.parse(redacted).content, /HOME=\/home\/runner\0\[redacted\]\0PATH/);
 });
 
+test("role credentials are redacted: the secret key and session token by name, and a session token by its shape", () => {
+  // Fake values; IQoJb3JpZ2lu is how an STS session token begins.
+  const token = "IQoJb3JpZ2luX2VjEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE+/=";
+  const environ = `AWS_ACCESS_KEY_ID=ASIAIOSFODNN7EXAMPLE\0AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY\0AWS_SESSION_TOKEN=${token}\0PATH=/usr/bin`;
+  const out = redactSecrets(JSON.stringify({ content: environ }));
+  assert.doesNotMatch(out, /ASIAIOSF|wJalrXUt|IQoJb3Jp/);
+  assert.match(JSON.parse(out).content, /AWS_SESSION_TOKEN=\[redacted\]\0PATH/);
+  assert.doesNotMatch(redactSecrets(`"aws_session_token": "FwoGZXIvYXdzEFAKEFAKEFAKEFAKEFAKEFAKE"`), /FwoGZXIv/);
+  assert.doesNotMatch(redactSecrets(`token ${token} in prose`), /IQoJb3Jp/);
+});
+
 test("the state marker round-trips, survives text that would close a comment, and the last one wins", () => {
   const first: ReviewState = { v: 1, sha: "aaa", findings: [] };
   const second: ReviewState = {

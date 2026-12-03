@@ -1,0 +1,67 @@
+# Copy to .github/workflows/<task>.yml in a repo that runs a task (docs/task.md): a model run that edits one pull
+# request's branch, described by a task file on the default branch. This example is Rerail's release prep: it runs
+# after every rebuild of the Release pull request, and by hand. Replace the names, the trigger and the inputs with your
+# task's.
+#
+# Before the first run (docs/task.md, "The caller's duties"):
+#   - the task file (task_file) and its skill (.claude/skills/<skill>/) on the default branch;
+#   - an IAM role whose trust policy accepts GitHub's OIDC tokens for this repository in `environment`, allowed only to
+#     invoke the model (docs/configuration.md, "Amazon Bedrock"), with a maximum session duration of three hours or
+#     more, and its ARN as the variable REVIEWER_AWS_ROLE_ARN;
+#   - a ruleset that lets the app push only to the task file's target.branch, with force push allowed there.
+name: Release prep
+
+on:
+  # The workflow that rebuilds the pull request's branch. workflow_run runs this file from the default branch.
+  workflow_run:
+    workflows: ["Release pull request"]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      full:
+        description: Check everything since the stable release, not only what merged since the last run.
+        type: boolean
+        default: false
+
+# The agent job reads (actions: the previous run's kept set) and assumes the model's role (id-token). Writes go
+# through the neralabs-reviewer token the push job mints.
+permissions:
+  contents: read
+  pull-requests: read
+  actions: read
+  id-token: write
+
+# One run at a time, never cancelled: a running task may be mid-push. GitHub keeps one pending run per group and
+# cancels the older pending one, so a queued dispatch can be replaced by a later trigger's run; start it again. A run
+# that would do nothing gets a group of its own, so it never takes the pending place from a real one.
+concurrency:
+  group: >-
+    ${{ (github.event_name != 'workflow_run' ||
+    (github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.event == 'push' &&
+    github.event.workflow_run.head_repository.full_name == github.repository)) && 'release-prep' ||
+    format('release-prep-noop-{0}', github.run_id) }}
+  cancel-in-progress: false
+
+jobs:
+  task:
+    # Only after a rebuild on main in this repository (not a fork's branch named main), or by hand on main.
+    if: >-
+      (github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_repository.full_name == github.repository)) &&
+      (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main')
+    # Pin a release commit in both places, and keep them equal (docs/versioning.md).
+    uses: neralabs/reviewer/.github/workflows/task.yml@<sha>
+    with:
+      reviewer_ref: <sha> # keep equal to the @ref above
+      task_file: .github/release-prep.md
+      app_client_id: ${{ vars.REVIEWER_APP_CLIENT_ID }}
+      model: us.anthropic.claude-opus-5-5
+      aws_region: us-east-1
+      aws_role_arn: ${{ vars.REVIEWER_AWS_ROLE_ARN }}
+      environment: reviewer
+      # Each key the task file's env names reaches its commands as that variable (here RELEASE_PREP_FULL).
+      inputs_json: ${{ toJSON(github.event.inputs || fromJSON('{}')) }}
+    # Name the one secret instead of `secrets: inherit`, which would hand the workflow every secret this repo can see.
+    secrets:
+      REVIEWER_APP_PRIVATE_KEY: ${{ secrets.REVIEWER_APP_PRIVATE_KEY }}

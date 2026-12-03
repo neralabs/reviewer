@@ -5,8 +5,8 @@ The reviewer reads code that anyone who can open a pull request controls, and it
 ## What is protected
 
 - **Write access to the target repository.** The app token can post reviews and comments, approve, and request reviewers. An approval can satisfy a required-review rule when the app has the **Contents** read and write permission; GitHub doesn't count it otherwise.
-- **The model credential.** A Claude API key or an Amazon Bedrock API key, which spends money.
-- **The app's private key.** It can mint tokens for every repository the app is installed on, with any permission the app holds. When the app has **Contents** read and write, that includes a token that can push code.
+- **The model credential.** A Claude API key, an AWS role assumed through GitHub's OIDC provider, or an Amazon Bedrock API key (only for runs Dependabot started). Each spends money.
+- **The app's private key.** It can mint tokens for every repository the app is installed on, with any permission the app holds. With **Contents** read and write, which the task workflow's push job needs, that includes a token that can push code; a ruleset limits where ([The task workflow](#the-task-workflow)).
 - **Other secrets of the calling repository.** The reviewer must not see them.
 
 ## Assumptions
@@ -23,7 +23,7 @@ The PR is checked out as data and never executed: no install, build, test or scr
 The model reads the PR, so the model is treated as compromised by it. It runs with:
 
 - **no shell and no network tools.** Claude Code's `--restricted` mode removes Bash and other code-running tools and WebFetch, and confines file tools to the working directory; `--disallowedTools` also removes edits and web search; `--strict-mcp-config` loads no MCP servers; `dontAsk` denies anything not pre-approved;
-- **no GitHub token.** `prepare` fetches everything the model needs before it starts. The only secret in the process is the model credential;
+- **no GitHub token.** `prepare` fetches everything the model needs before it starts. The only secret in the process is the model credential. The job may request an OIDC token for the model's role, but the variables that let a process request one are dropped before Claude Code starts;
 - **no output channel but `findings.json`.** It can't post, push or comment.
 
 See [architecture.md](architecture.md#claude-code-invocation) for the exact invocation.
@@ -52,6 +52,8 @@ A repository can list dependency bots in `REVIEW.md` `dependencyUpdates` (base b
 What the guards can't see is the dependency's own code. A malicious release that keeps its version-bump shape passes them. The review looks at the lock files for new install scripts, packages from other registries, new transitive packages and changed publishers. CI builds and tests the release, and the caller decides whether to auto-merge. Planned follow-up: deterministic lock-file checks (a package newly marked `hasInstallScript`, a `resolved` or `source` URL outside the default registry) as further guards.
 
 Secrets: GitHub gives a run started by Dependabot only Dependabot secrets. Its docs say so for `pull_request`, `push` and the review events, and say nothing about a `workflow_run` started by a Dependabot run. Store the reviewer's secrets (the app key and the model key) as Dependabot secrets too, under the same names. The gate logs the run's actor and triggering actor, so a missing secret can be traced.
+
+Such a run gets no OIDC role either, so with `bedrock` it uses `REVIEWER_BEDROCK_API_KEY`. The workflow chooses the key by the run's actor (`dependabot[bot]`) alone, never by which secret happens to be set, and passes the key only on those runs. Any other run assumes the role, and fails with a message when `aws_role_arn` is empty.
 
 ## Modules and the rules pass
 
@@ -99,6 +101,17 @@ included, and posts each result as a check that a ruleset can require.
 - **Limit:** the check reports what the module found. A scanner that a crafted file could make miss a finding would
   let that finding through, as with any scanner.
 
+## The task workflow
+
+The task workflow ([task.md](task.md)) runs a model that writes files and runs commands, on a pull request's branch, and pushes the result. It is split so that the job that runs the model holds nothing that can write, and the job that can write runs nothing the model or the pull request wrote:
+
+- **What the task may do comes from the default branch.** The task file, the skill, the agents and the commands are read from the run commit, which must be on the default branch; the push job reads the task file again from the default branch through the API. A pull request can't change any of them.
+- **The agent job holds no write token.** It has a read-only `GITHUB_TOKEN` and the model's AWS role. The model runs with no project settings (`--setting-sources user`: nothing from the work tree's `.claude/` loads, which a probe proves on every run before the role is assumed), no MCP, `dontAsk` with allow rules from the task file, and the tool guard before every tool call, its subagents' included. The guard lets Bash run only the task file's model commands, from the trusted copy, each argument of its declared kind, so the model has a shell only through scripts the default branch wrote. File tools read only the work tree and the run folder and write only the task file's `writable` files. A guard that fails or times out blocks the call. The OIDC request variables are dropped before Claude Code starts.
+- **The model's role stays in its process.** A model command could reach the role's credentials. The task file's commands come from the default branch and are reviewed like code; keep them to what the task needs, and scope the role to invoking the model.
+- **The push job runs only Reviewer's code**, checked out at `reviewer_ref`. It treats everything the agent job hands on as data: it reads the pull request and the task file again itself, checks every path against `editablePaths`, `packageJsonKeys` and the base commit's tree (regular files only, nothing through a link), and commits onto the base author's commit only. Git runs with no global or system config, hooks or fsmonitor, and its token reaches git through the environment, never the command line. Every status and note it shows is sanitised and redacted like a review's.
+- **The push token is scoped.** It is minted for the calling repository only, with `contents: write` and `pull-requests: write`. Because the app has **Contents** write, its key can mint such a token for any repository it is installed on. Add a ruleset to each one that lets the app push only to the task's branch.
+- **No model key is stored for it.** The task workflow runs only on Bedrock, through the role.
+
 ## Output sanitisation and redaction
 
 The poster validates `findings.json` against the schema, then passes every model string it posts through one sanitiser: the summary, findings, earlier findings' evidence (including the "Marked moot" thread reply), the escalation and risk reasons, and suggested `REVIEW.md` lines. It:
@@ -109,7 +122,7 @@ The poster validates `findings.json` against the schema, then passes every model
 - escapes HTML comments, so nothing can forge the hidden state marker;
 - accepts a fence only when GitHub is sure to read it as one, and otherwise escapes it like prose;
 - shows a finding's `path`, or an escalation path, only if it is a changed file or made of ordinary path characters (`[\w.@/+-]`), else as `(invalid path)`, and puts paths in code spans sized to hold any backtick;
-- redacts anything shaped like a credential: Anthropic and GitHub tokens, private keys, Bedrock API keys, AWS access key IDs and secret access keys.
+- redacts anything shaped like a credential: Anthropic and GitHub tokens, private keys, Bedrock API keys, AWS access key IDs, secret access keys and session tokens.
 
 The verdict is not model output. The poster derives it from the findings and fixed rules ([architecture.md](architecture.md#verdict-and-approval-policy)), and it re-reads PR state and CI from GitHub, so a stale or forged claim in `findings.json` can't earn an approval.
 
@@ -131,9 +144,9 @@ PR events are accepted only as `pull_request_target` (and `workflow_run`, below)
 
 ## Per-job scoped app tokens
 
-The workflow sets `permissions: {}` at the top and grants each job only what it needs. The gate and review jobs use the read-only `GITHUB_TOKEN`. Jobs that write mint their own short-lived app token, scoped to the calling repository: `pull-requests: write`, `contents: read`, and `members: read` where the job changes team review requests. The check workflow's `check` job mints one with `checks: write` alone. No token the workflows mint can push code, even when the app has **Contents** read and write so that its approvals count. The model credential reaches only the Claude Code step, and only the chosen provider's key does.
+The workflows set `permissions: {}` at the top and grant each job only what it needs. The gate and review jobs use the read-only `GITHUB_TOKEN`; the review and rules pass add `id-token: write` to assume the model's role. Jobs that write mint their own short-lived app token, scoped to the calling repository: `pull-requests: write`, `contents: read`, and `members: read` where the job changes team review requests. The check workflow's `check` job mints one with `checks: write` alone. The one token that can push code is the task workflow's push job's, `contents: write` and `pull-requests: write`, for the calling repository only, in a job that runs only Reviewer's code. The model credential reaches only the Claude Code step, and only the chosen provider's does.
 
-Give the app no permission beyond those listed in the [quickstart](../README.md#quickstart), and scope the model key to invoking the configured model only. [infra/bedrock.yml](../infra/bedrock.yml) shows this for Bedrock.
+Give the app no permission beyond those listed in the [quickstart](../README.md#quickstart), and scope the model's role or key to invoking the configured model only. [infra/bedrock.yml](../infra/bedrock.yml) shows this for Bedrock.
 
 ## Explicit secrets, not inherit
 

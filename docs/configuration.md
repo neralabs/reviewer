@@ -2,7 +2,7 @@
 
 A target repository configures the reviewer in three places: the caller workflow (inputs and secrets), `REVIEW.md` (the review bar and a settings block), and `CODEOWNERS` (who gets escalations). Start from [templates/caller.yml](../templates/caller.yml) and [templates/REVIEW.md](../templates/REVIEW.md).
 
-The check workflow, which posts the modules' results as a check on every pull request, has its own caller, inputs and secrets: see [check.md](check.md).
+The check workflow, which posts the modules' results as a check on every pull request, has its own caller, inputs and secrets: see [check.md](check.md). So does the task workflow, which runs a model task that edits a pull request's branch: see [task.md](task.md).
 
 ## Workflow inputs
 
@@ -14,6 +14,8 @@ Passed under `with:` in the caller.
 | `provider` | yes | | Where Claude runs: `anthropic` (the Claude API) or `bedrock` (Amazon Bedrock). |
 | `model` | yes | | A pinned model id, not an alias, so reviews don't change model under you. Claude API: for example `claude-opus-5-5`. Bedrock: a model id or inference profile, for example `us.anthropic.claude-opus-5-5`, or an inference profile ARN. Subagents use the same model. |
 | `aws_region` | with `bedrock` | `""` | Bedrock region, for example `us-east-1`. |
+| `aws_role_arn` | with `bedrock` | `""` | The IAM role the review and rules pass assume through GitHub's OIDC provider to invoke the model ([Amazon Bedrock](#amazon-bedrock)). Runs Dependabot started use `REVIEWER_BEDROCK_API_KEY` instead. A run with `bedrock`, any other actor and no role fails with a message. |
+| `environment` | no | `""` | The GitHub environment the review and rules pass run in, which the role's trust policy names. Empty runs them in none. |
 | `reviewer_ref` | no | `main` | Ref of the reviewer source to load the skill, prompts and poster from. Set it to the same ref as the `@ref` in `uses:`; a reusable workflow can't see its own ref. Pin a release tag ([versioning.md](versioning.md)). |
 | `team_slug` | no | `reviewer` | Slug of the team whose review request starts a review. Commands addressed to `@<owner>/<team_slug>` also count. |
 | `handle` | no | `@neralabs-reviewer` | Comment handle for commands: `@` plus your app's slug. |
@@ -51,15 +53,27 @@ Passed by name under `secrets:` in the caller. Don't use `secrets: inherit`: it 
 |---|---|---|
 | `REVIEWER_APP_PRIVATE_KEY` | yes | Private key of the GitHub App. |
 | `REVIEWER_ANTHROPIC_API_KEY` | with `anthropic` | Claude API key. Reaches the Claude Code step as `ANTHROPIC_API_KEY`. |
-| `REVIEWER_BEDROCK_API_KEY` | with `bedrock` | Amazon Bedrock API key. Reaches the Claude Code step as `AWS_BEARER_TOKEN_BEDROCK`. |
+| `REVIEWER_BEDROCK_API_KEY` | with `bedrock` and Dependabot reviews | Amazon Bedrock API key, for runs Dependabot started, which get no OIDC role. Store it as a Dependabot secret. Reaches the Claude Code step as `AWS_BEARER_TOKEN_BEDROCK`, and only on those runs. |
 | `RERAIL_PACKAGE_URL` | no | Rerail module: where to install Rerail from, when that URL must not appear in a public file. Overrides `rerail_package`. |
 | `RESULTS_SINK_URL`, `RESULTS_SINK_TOKEN` | with `send_results`, or `rerail_package: remote:<version>` | The results sink and its token. They reach the `send` job, and for `remote:<version>` the Rerail module's install. |
 
-Only the chosen provider's key reaches the step. The step fails with a clear error if the provider, key and region don't match.
+Only the chosen provider's credential reaches the step. The step fails with a clear error if the provider, credential and region don't match.
+
+The review and rules pass jobs ask for `id-token: write`, so the caller grants it ([templates/caller.yml](../templates/caller.yml)), with any provider: GitHub refuses to start a called workflow that asks for more than its caller grants.
 
 ### Amazon Bedrock
 
-[infra/bedrock.yml](../infra/bedrock.yml) is an example CloudFormation template for a Bedrock key. It creates:
+With `bedrock`, the review and rules pass assume an IAM role through GitHub's OIDC provider, so no long-lived key is stored for them:
+
+1. Add GitHub's OIDC provider (`token.actions.githubusercontent.com`, audience `sts.amazonaws.com`) to the AWS account.
+2. Create a role whose trust policy accepts that provider's tokens for the calling repository, with `sub` set to `repo:<owner>/<repo>:environment:<environment>`, and whose policy allows only `bedrock:InvokeModel` and `bedrock:InvokeModelWithResponseStream` on the model or inference profile ARNs you use.
+3. Create the GitHub environment `<environment>` in the repository, store the role's ARN as the variable `REVIEWER_AWS_ROLE_ARN`, and pass `aws_role_arn` and `environment` in the caller.
+
+The task workflow's agent job assumes a role the same way ([task.md](task.md#calling-it)); it can be the same role.
+
+Runs Dependabot started get no OIDC role: GitHub gives them only Dependabot secrets. They use a Bedrock API key instead, chosen by the run's actor alone, never by which secret is set. Store it as the Dependabot secret `REVIEWER_BEDROCK_API_KEY`. Without dependency reviews (`dependencyUpdates`), no key is needed.
+
+[infra/bedrock.yml](../infra/bedrock.yml) is an example CloudFormation template for that Bedrock key. It creates:
 
 - an IAM user with no password or access keys, allowed only `bedrock:InvokeModel` and `bedrock:InvokeModelWithResponseStream` on the model or inference profile ARNs you give it (plus what a long-term Bedrock API key and Claude Code's model lookup need);
 - a monthly cost budget that emails a list of addresses past an alert threshold;
@@ -133,7 +147,7 @@ on:
 
 The gate reviews a PR from that trigger only when: the run was a successful `pull_request` run for one same-repository PR; the PR is open, not a draft, and its author is in `authors`; the run's commit is still the PR's head; the bot hasn't reviewed that head; and no other check at the head is pending or failing. If another workflow at the head finishes after CI, no review starts. Request the team to review then.
 
-Dependabot-started runs get only Dependabot secrets. Add the reviewer's secrets to the repository's **Dependabot** secrets too, under the names the caller reads: the app key, and the model key for your provider. Variables, such as `REVIEWER_APP_CLIENT_ID`, aren't restricted.
+Dependabot-started runs get only Dependabot secrets. Add the reviewer's secrets to the repository's **Dependabot** secrets too, under the names the caller reads: the app key, and the model key for your provider (with `bedrock`, `REVIEWER_BEDROCK_API_KEY`, since these runs get no OIDC role). Variables, such as `REVIEWER_APP_CLIENT_ID`, aren't restricted.
 
 ## CODEOWNERS
 

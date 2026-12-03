@@ -23,6 +23,30 @@
     {
       "path": "poster/src/check-policy.ts",
       "content": "export const rule = process.env.REVIEWER_CHECK_RULE ?? \"no-new\";\n"
+    },
+    {
+      "path": "poster/src/task-config.ts",
+      "content": "import { readFileSync } from \"node:fs\";\nexport const taskFile = readFileSync(\".github/release-prep.md\", \"utf8\");\n"
+    },
+    {
+      "path": "poster/src/task-paths.ts",
+      "content": "import { lstatSync } from \"node:fs\";\nexport const isLink = (path: string) => lstatSync(path).isSymbolicLink();\n"
+    },
+    {
+      "path": "poster/src/task-guard.ts",
+      "content": "import { realpathSync } from \"node:fs\";\nexport const real = (path: string) => realpathSync(path);\n"
+    },
+    {
+      "path": "poster/src/task-state.ts",
+      "content": "export const runId = () => process.env.GITHUB_RUN_ID ?? \"0\";\n"
+    },
+    {
+      "path": "poster/src/task-pushset.ts",
+      "content": "import { spawnSync } from \"node:child_process\";\nexport const head = () => spawnSync(\"git\", [\"rev-parse\", \"HEAD\"]).stdout;\n"
+    },
+    {
+      "path": "poster/src/task-state.ts",
+      "content": "import { taskPush } from \"./task-push.ts\";\nexport const push = taskPush;\n"
     }
   ],
   "passed": [
@@ -41,6 +65,30 @@
     {
       "path": "poster/src/settings.ts",
       "content": "import { appendFileSync } from \"node:fs\";\nconst file = process.env.GITHUB_OUTPUT;\n"
+    },
+    {
+      "path": "poster/src/task-config.ts",
+      "content": "export interface TaskConfig { skill: string }\nexport function parseTaskConfig(markdown: string): TaskConfig { return { skill: markdown.trim() }; }\n"
+    },
+    {
+      "path": "poster/src/task-paths.ts",
+      "content": "import { posix } from \"node:path\";\nexport const editablePath = (path: string, pattern: string) => posix.matchesGlob(path, pattern);\n"
+    },
+    {
+      "path": "poster/src/task-guard.ts",
+      "content": "import { posix } from \"node:path\";\nexport const within = (path: string, root: string) => posix.resolve(path).startsWith(root);\n"
+    },
+    {
+      "path": "poster/src/task-state.ts",
+      "content": "import { createHash } from \"node:crypto\";\nexport const digest = (text: string) => createHash(\"sha256\").update(text).digest(\"hex\");\n"
+    },
+    {
+      "path": "poster/src/task-pushset.ts",
+      "content": "import { pathRefusal } from \"./task-paths.ts\";\nexport const refused = pathRefusal;\n"
+    },
+    {
+      "path": "poster/src/task-state.ts",
+      "content": "import type { PushOutcome } from \"./task-push.ts\";\nexport const done = (outcome: PushOutcome) => outcome === \"pushed\";\n"
     }
   ]
 }

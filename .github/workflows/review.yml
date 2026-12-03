@@ -8,17 +8,18 @@
 #            while it decides whether an event (any comment mentioning the handle) is a command.
 #   review   GITHUB_TOKEN (read) for prepare. The model credential, in the review step only: with
 #            provider anthropic, secret REVIEWER_ANTHROPIC_API_KEY as ANTHROPIC_API_KEY; with provider
-#            bedrock, secret REVIEWER_BEDROCK_API_KEY (an Amazon Bedrock API key) as
-#            AWS_BEARER_TOKEN_BEDROCK. Scope the key to invoking the model the caller names, and nothing
-#            else (infra/ has an example for Bedrock).
-#            The model runs with no shell, no network tools and no GitHub token.
+#            bedrock, the role `aws_role_arn`, assumed through GitHub's OIDC provider (id-token: write, in
+#            `environment`), or, on a run Dependabot started, which gets no OIDC role, secret
+#            REVIEWER_BEDROCK_API_KEY (an Amazon Bedrock API key) as AWS_BEARER_TOKEN_BEDROCK. Scope the role
+#            and the key to invoking the model the caller names, and nothing else (infra/ has an example).
+#            The model runs with no shell, no network tools, no GitHub token and no OIDC request token.
 #   post     GITHUB_TOKEN (read); a neralabs-reviewer token with pull-requests:write, contents:read
 #            and organization members:read (GitHub ignores an app's team review requests without it)
 #            on the calling repo.
 #   modules  GITHUB_TOKEN (contents: read) for the checkout. Each module's own inputs; for Rerail,
 #            RERAIL_PACKAGE_URL, and RESULTS_SINK_URL/TOKEN in its install only (rerail_package remote:<v>).
 #            No model key. Runs in parallel with review, which never sees its output.
-#   rules-pass  as review, with its own budget: GITHUB_TOKEN (read) to prepare, the model key in the model
+#   rules-pass  as review, with its own budget: GITHUB_TOKEN (read) to prepare, the model credential in the model
 #            step only. Reads only the review's findings and the modules' new findings.
 #   send     only RESULTS_SINK_URL and RESULTS_SINK_TOKEN, and only with send_results: the modules' results
 #            to the caller's results sink. No model key, no GitHub token, nothing a model wrote.
@@ -60,7 +61,7 @@ on:
         type: boolean
         default: false
       provider:
-        description: Where Claude runs. `anthropic` (the Claude API; secret REVIEWER_ANTHROPIC_API_KEY) or `bedrock` (Amazon Bedrock; secret REVIEWER_BEDROCK_API_KEY and `aws_region`).
+        description: Where Claude runs. `anthropic` (the Claude API; secret REVIEWER_ANTHROPIC_API_KEY) or `bedrock` (Amazon Bedrock; `aws_role_arn` and `aws_region`, and secret REVIEWER_BEDROCK_API_KEY for Dependabot's runs).
         required: true
         type: string
       model:
@@ -69,6 +70,16 @@ on:
         type: string
       aws_region:
         description: Bedrock region (provider bedrock only), e.g. `us-east-1`
+        required: false
+        type: string
+        default: ""
+      aws_role_arn:
+        description: The IAM role the review and rules pass assume through GitHub's OIDC provider to invoke the model (provider bedrock; every run but Dependabot's).
+        required: false
+        type: string
+        default: ""
+      environment:
+        description: The GitHub environment the review and rules pass run in, which the role's trust policy names. Empty runs them in none.
         required: false
         type: string
         default: ""
@@ -124,7 +135,7 @@ on:
         description: Claude API key (provider anthropic)
         required: false
       REVIEWER_BEDROCK_API_KEY:
-        description: Amazon Bedrock API key (provider bedrock)
+        description: Amazon Bedrock API key (provider bedrock), used only on runs Dependabot started, which get no OIDC role. Store it as a Dependabot secret.
         required: false
       RERAIL_PACKAGE_URL:
         description: Rerail module. Where to install Rerail from, when it must not appear in a public file. Overrides rerail_package.
@@ -318,12 +329,14 @@ jobs:
     concurrency:
       group: reviewer-${{ github.repository }}-${{ needs.gate.outputs.pr }}
       cancel-in-progress: true
+    environment: ${{ inputs.environment }}
     permissions:
       contents: read
       pull-requests: read
       checks: read
       statuses: read
       actions: read
+      id-token: write
     steps:
       - uses: actions/download-artifact@v8
         with:
@@ -355,14 +368,32 @@ jobs:
           claude --version
           node reviewer/poster/src/cli.ts agents work/agents.json
 
+      # Every run but Dependabot's assumes the role through OIDC; Dependabot's get no OIDC role and use the key.
+      - name: Check the model's role
+        if: inputs.provider == 'bedrock' && github.actor != 'dependabot[bot]'
+        env:
+          AWS_ROLE_ARN: ${{ inputs.aws_role_arn }}
+        run: |
+          [[ -n "$AWS_ROLE_ARN" ]] || { echo "::error::aws_role_arn is empty: set it to the role your environment trusts (docs/configuration.md)"; exit 1; }
+
+      - name: Assume the model's role
+        if: inputs.provider == 'bedrock' && github.actor != 'dependabot[bot]'
+        uses: aws-actions/configure-aws-credentials@v5
+        with:
+          role-to-assume: ${{ inputs.aws_role_arn }}
+          aws-region: ${{ inputs.aws_region }}
+          role-session-name: reviewer-review-${{ github.run_id }}
+
       - name: Review
         working-directory: work
         env:
-          # Only the chosen provider's credential reaches the step; run-claude.sh checks the pairing.
+          # Only the chosen provider's credential reaches the step; run-claude.sh checks the pairing. The role's
+          # credentials come from the step before; the key only on Dependabot's runs.
           REVIEWER_PROVIDER: ${{ inputs.provider }}
           ANTHROPIC_API_KEY: ${{ inputs.provider == 'anthropic' && secrets.REVIEWER_ANTHROPIC_API_KEY || '' }}
+          REVIEWER_BEDROCK_AUTH: ${{ github.actor == 'dependabot[bot]' && 'key' || 'role' }}
           AWS_REGION: ${{ inputs.provider == 'bedrock' && inputs.aws_region || '' }}
-          AWS_BEARER_TOKEN_BEDROCK: ${{ inputs.provider == 'bedrock' && secrets.REVIEWER_BEDROCK_API_KEY || '' }}
+          AWS_BEARER_TOKEN_BEDROCK: ${{ inputs.provider == 'bedrock' && github.actor == 'dependabot[bot]' && secrets.REVIEWER_BEDROCK_API_KEY || '' }}
           MODEL: ${{ inputs.model }}
           MAX_BUDGET_USD: ${{ inputs.max_budget_usd }}
         # Through bash: artifacts don't keep the executable bit.
@@ -409,9 +440,11 @@ jobs:
     concurrency:
       group: reviewer-${{ github.repository }}-${{ needs.gate.outputs.pr }}
       cancel-in-progress: true
+    environment: ${{ inputs.environment }}
     permissions:
       contents: read
       pull-requests: read
+      id-token: write
     steps:
       - uses: actions/download-artifact@v8
         with:
@@ -444,14 +477,31 @@ jobs:
           CLAUDE_CODE_VERSION: ${{ inputs.claude_code_version }}
         run: npm install --global "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}"
 
+      # Every run but Dependabot's assumes the role through OIDC; Dependabot's get no OIDC role and use the key.
+      - name: Check the model's role
+        if: steps.prepare.outputs.given != '0' && inputs.provider == 'bedrock' && github.actor != 'dependabot[bot]'
+        env:
+          AWS_ROLE_ARN: ${{ inputs.aws_role_arn }}
+        run: |
+          [[ -n "$AWS_ROLE_ARN" ]] || { echo "::error::aws_role_arn is empty: set it to the role your environment trusts (docs/configuration.md)"; exit 1; }
+
+      - name: Assume the model's role
+        if: steps.prepare.outputs.given != '0' && inputs.provider == 'bedrock' && github.actor != 'dependabot[bot]'
+        uses: aws-actions/configure-aws-credentials@v5
+        with:
+          role-to-assume: ${{ inputs.aws_role_arn }}
+          aws-region: ${{ inputs.aws_region }}
+          role-session-name: reviewer-rules-pass-${{ github.run_id }}
+
       - name: Rules pass
         if: steps.prepare.outputs.given != '0'
         working-directory: work/rules-pass
         env:
           REVIEWER_PROVIDER: ${{ inputs.provider }}
           ANTHROPIC_API_KEY: ${{ inputs.provider == 'anthropic' && secrets.REVIEWER_ANTHROPIC_API_KEY || '' }}
+          REVIEWER_BEDROCK_AUTH: ${{ github.actor == 'dependabot[bot]' && 'key' || 'role' }}
           AWS_REGION: ${{ inputs.provider == 'bedrock' && inputs.aws_region || '' }}
-          AWS_BEARER_TOKEN_BEDROCK: ${{ inputs.provider == 'bedrock' && secrets.REVIEWER_BEDROCK_API_KEY || '' }}
+          AWS_BEARER_TOKEN_BEDROCK: ${{ inputs.provider == 'bedrock' && github.actor == 'dependabot[bot]' && secrets.REVIEWER_BEDROCK_API_KEY || '' }}
           MODEL: ${{ inputs.model }}
           MAX_BUDGET_USD: ${{ inputs.rules_pass_budget_usd }}
           PROMPT_FILE: input/prompt.md
