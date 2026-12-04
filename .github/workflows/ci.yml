@@ -93,7 +93,7 @@ jobs:
         run: packs/reviewer/test.sh
       # The module (modules/rerail/run.ts) in repository mode, with rerail_packs and rerail_repo_packs empty, so the
       # packs .rerail/packs.json lists decide: no --pack, packs/reviewer approved from this checkout on a Rerail that
-      # approves rules (0.2.3 has no approval and runs every pack in its own mode). A Rerail that
+      # approves rules (0.2.3 and later have no approval and run every pack in its own mode). A Rerail that
       # doesn't read that file (0.1.5 doesn't) would run no pack then, so it gets packs/reviewer as rerail_repo_packs.
       - name: Scan with the Rerail module
         run: |
