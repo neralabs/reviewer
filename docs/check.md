@@ -111,4 +111,5 @@ and runs the reviewer source as it was before the pull request was checked out
   counts as failed as a whole ([modules.md](modules.md#the-contract)), and so fails the check under every rule.
 - **Merge queues** are not supported: the workflow handles `pull_request_target` only.
 - **Rules come from the base branch.** A pull request that adds or edits a Rerail rule is checked by the rules its
-  base has, and its own rule runs unapproved, in Log ([rerail.md](rerail.md#what-it-does)).
+  base has, and, on a Rerail that approves rules, its own rule runs unapproved, in Log
+  ([rerail.md](rerail.md#what-it-does)).

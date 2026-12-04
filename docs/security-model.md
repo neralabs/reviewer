@@ -64,9 +64,10 @@ Such a run gets no OIDC role either, so with `bedrock` it uses `REVIEWER_BEDROCK
 - **The merge is deterministic:** location, check and level cap come from the module's result, never from the
   model, and the review's own findings are never changed or dropped ([architecture.md](architecture.md#modules-and-the-rules-pass)).
 - **Configuration from the base branch only:** a module gets a checkout of the base branch's tip and takes its
-  configuration only from there. The Rerail module approves rules and repository packs from that checkout alone,
-  through Rerail's normal approval. Pack paths resolve inside that checkout, and a path or symlink leading out of it
-  fails the module ([rerail.md](rerail.md)).
+  configuration only from there. The Rerail module scans with the rules and packs of the base branch's tip
+  (`--rules-ref`), and, on a Rerail that approves rules (0.2.2 and earlier), approves rules and repository packs from
+  that checkout alone, through Rerail's normal approval. Pack paths resolve inside that checkout, and a path or
+  symlink leading out of it fails the module ([rerail.md](rerail.md)).
 - **No keys:** modules run in a job with a read-only token (not persisted) and their own inputs; for Rerail, a
   package URL, and the results sink's token only during its install, unset before `npm` runs. They read the pull
   request's files and never run them.

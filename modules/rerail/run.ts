@@ -2,10 +2,10 @@
 // Called by run.sh after Rerail is installed. Inputs are the module contract's MODULE_* variables (docs/modules.md)
 // plus RERAIL_PACKS and RERAIL_REPO_PACKS: the packs, or, set beside `.rerail/packs.json`, a replacement for its packs.
 //
-// Trust: rules and packs are approved only from MODULE_BASE_CHECKOUT (the base branch's tip in diff mode, the
-// branch itself in repository mode), through Rerail's normal approval, and the scan reads its rules, and the packs
-// `.rerail/packs.json` lists, from MODULE_BASE_SHA (--rules-ref). Nothing from the change under review is approved
-// or used as config.
+// Trust: the scan reads its rules, and the packs `.rerail/packs.json` lists, from MODULE_BASE_SHA (--rules-ref). On a
+// Rerail that approves rules (0.2.2 and earlier), rules and packs are approved only from MODULE_BASE_CHECKOUT (the base
+// branch's tip in diff mode, the branch itself in repository mode), through Rerail's normal approval. Nothing from the
+// change under review is approved or used as config.
 
 import { execFileSync } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
@@ -179,13 +179,36 @@ function checkPackOverride(home: string, packs: readonly string[]): void {
   );
 }
 
+/** `rerail rules approve <name>`, from the base checkout. */
+type Approve = (name: string, env?: NodeJS.ProcessEnv) => void;
+
+/**
+ * Approves from `baseDir` until the installed Rerail turns out to have no approval, and then approves nothing more.
+ * Rerail 0.2.3 removed it (neralabs/rerail#1298): every rule and pack runs in the mode it is set to, and `rules
+ * approve` is an unknown action. Told by the first approval's answer, not the version, so a Rerail without approval
+ * costs no extra call.
+ */
+function approverFor(baseDir: string): Approve {
+  let approves = true;
+  return (name, env = process.env) => {
+    if (!approves) return;
+    try {
+      execFileSync(bin(), ["rules", "approve", name, "--repo", baseDir], { cwd: baseDir, env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+    } catch (err) {
+      if (!/Unknown rules action: approve/.test((err as { stderr?: string }).stderr ?? "")) throw failure(err, "rerail rules approve");
+      approves = false;
+      console.log("Rerail module: this Rerail has no rule approval (neralabs/rerail#1298), so the base branch's rules and packs run in the modes they are set to");
+    }
+  };
+}
+
 /** Adds and approves each repository pack in `repoPacks`, from the base checkout, and returns their ids. */
-function addRepoPacks(baseDir: string, repoPacks: readonly string[]): string[] {
+function addRepoPacks(baseDir: string, repoPacks: readonly string[], approve: Approve): string[] {
   return repoPacks.map((rel) => {
     const dir = packDirUnder(baseDir, rel);
     const id = jsonField(join(dir, "pack.json"), "id");
     rerail(baseDir, ["packs", "add", dir]);
-    rerail(baseDir, ["rules", "approve", jsonField(join(dir, "package.json"), "name"), "--repo", baseDir]);
+    approve(jsonField(join(dir, "package.json"), "name"));
     return id;
   });
 }
@@ -195,11 +218,10 @@ function addRepoPacks(baseDir: string, repoPacks: readonly string[]): string[] {
  * id when it has no package.json). Nothing is added: the scan reads the packs from `--rules-ref`, and Rerail finds
  * the listed ones in `--repo`'s file only under the headless-scan experiment.
  */
-function approveListedPacks(baseDir: string, paths: readonly string[]): void {
+function approveListedPacks(baseDir: string, paths: readonly string[], approve: Approve): void {
   for (const rel of paths) {
     const dir = packDirUnder(baseDir, rel);
-    const name = existsSync(join(dir, "package.json")) ? jsonField(join(dir, "package.json"), "name") : jsonField(join(dir, "pack.json"), "id");
-    rerail(baseDir, ["rules", "approve", name, "--repo", baseDir], headless());
+    approve(existsSync(join(dir, "package.json")) ? jsonField(join(dir, "package.json"), "name") : jsonField(join(dir, "pack.json"), "id"), headless());
   }
 }
 
@@ -208,18 +230,18 @@ function approveListedPacks(baseDir: string, paths: readonly string[]): void {
  * it, the file decides while `rerail_packs` and `rerail_repo_packs` are both empty; either one set replaces the file's
  * packs with `--pack` (an experimental pack scan).
  */
-function approvePacks(e: Env): string[] {
+function approvePacks(e: Env, approve: Approve): string[] {
   const listed = listedRepoPacks(e.baseCheckout);
-  if (listed === undefined) return [...e.packs, ...addRepoPacks(e.baseCheckout, e.repoPacks)];
+  if (listed === undefined) return [...e.packs, ...addRepoPacks(e.baseCheckout, e.repoPacks, approve)];
   if (e.packs.length > 0 || e.repoPacks.length > 0) {
     console.log("Rerail module: rerail_packs and rerail_repo_packs replace the packs the base branch's .rerail/packs.json lists (--pack)");
-    const packs = [...e.packs, ...addRepoPacks(e.baseCheckout, e.repoPacks)];
+    const packs = [...e.packs, ...addRepoPacks(e.baseCheckout, e.repoPacks, approve)];
     checkPackOverride(e.home, packs);
     return packs;
   }
   if (readsPacksFile(e.home)) {
     console.log("Rerail module: the base branch's .rerail/packs.json decides the packs");
-    approveListedPacks(e.baseCheckout, listed);
+    approveListedPacks(e.baseCheckout, listed, approve);
     return [];
   }
   console.log("::notice::Rerail module: the base branch has .rerail/packs.json, but this Rerail doesn't read it (that needs a release with neralabs/rerail#736), so only .rerail/rules/ runs; name packs in rerail_packs or rerail_repo_packs to run them");
@@ -229,14 +251,16 @@ function approvePacks(e: Env): string[] {
 /**
  * The one approval step, through Rerail's normal mechanism and only for content in the base checkout: the
  * repository's packs (`approvePacks`), then each rule in `.rerail/rules/`. The scans then find those approvals by
- * content digest, so anything the change edits runs unapproved, in log. Returns the scans' `--pack` arguments: none
- * when `.rerail/packs.json` decides the packs.
+ * content digest, so anything the change edits runs unapproved, in log. A Rerail without approval (0.2.3 and later)
+ * approves nothing; there `--rules-ref` alone keeps the change's rules and packs out. Returns the scans' `--pack`
+ * arguments: none when `.rerail/packs.json` decides the packs.
  */
 export function approveFromBase(e: Env): string[] {
-  const packs = approvePacks(e);
+  const approve = approverFor(e.baseCheckout);
+  const packs = approvePacks(e, approve);
   const rulesDir = join(e.baseCheckout, ".rerail", "rules");
   const ruleFiles = existsSync(rulesDir) ? readdirSync(rulesDir).filter((f) => f.endsWith(".json")).sort() : [];
-  for (const file of ruleFiles) rerail(e.baseCheckout, ["rules", "approve", jsonField(join(rulesDir, file), "id"), "--repo", e.baseCheckout]);
+  for (const file of ruleFiles) approve(jsonField(join(rulesDir, file), "id"));
   return packs.flatMap((p) => ["--pack", p]);
 }
 
