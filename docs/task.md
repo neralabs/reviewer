@@ -188,6 +188,10 @@ writes them.
   guard lets Bash run only the task file's model commands from the trusted copy, each argument of its declared kind;
   lets the file tools read only the work tree and the run folder; and lets them write only `writable`'s files and
   folders (`subagentFolders` for a subagent).
+- **no built-in plugins:** the flag settings turn off the plugins Claude Code ships, `cc-plugin-agents-md` and
+  `cc-plugin-plugin-authoring`. Claude Code 2.1.295 and later load them even with no project source, and the probe
+  below stops a run that loads any plugin but `task`, so one added in a later release stops the run until it is
+  turned off here too.
 - **no OIDC request variables:** they are dropped before Claude Code starts, so no command the model runs can
   request the job's token again.
 

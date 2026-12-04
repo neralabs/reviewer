@@ -16,7 +16,8 @@
 #   --settings              deny rules, and the guard hook (task-guard) before every tool call, the subagents'
 #                           included: it allows only the task file's commands and folders. A refusal exits 2; a guard
 #                           that cannot start, times out or fails blocks the call too (onFailure, Claude Code 2.1.295
-#                           and later).
+#                           and later). They also turn off the plugins Claude Code ships (2.1.295 and later load
+#                           them even with no project source); a plugin added in a later release still stops the probe.
 #   --tools, --allowedTools and dontAsk
 #                           the tools the task needs, and allow rules for the task file's writable files and folders
 #                           and model commands (task-allowed); anything else is denied, never asked.
@@ -64,7 +65,8 @@ jq -n --arg guard "node $home/poster/src/cli.ts task-guard || exit 2" '{
   },
   hooks: {
     PreToolUse: [{ matcher: "*", hooks: [{ type: "command", command: $guard, timeout: 30, onFailure: "block" }] }]
-  }
+  },
+  enabledPlugins: { "cc-plugin-agents-md@builtin": false, "cc-plugin-plugin-authoring@builtin": false }
 }' >"$settings"
 
 # The command, less its settings file: run and probe each add theirs.

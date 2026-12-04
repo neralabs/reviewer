@@ -133,6 +133,15 @@ test("run-task.sh's settings hold the guard hook, which blocks a call when it fa
   }
 });
 
+test("run-task.sh's settings turn off the plugins Claude Code ships, which the probe would refuse", () => {
+  // Claude Code 2.1.295 and later load these with --setting-sources user; the probe's settings are these settings
+  // plus its hook, so the probe and the run load the same plugins, and a new built-in plugin still stops the run.
+  const settings = script.slice(script.indexOf('settings="$temp/task-settings.json"'), script.indexOf('>"$settings"'));
+  assert.match(settings, /enabledPlugins: \{ "cc-plugin-agents-md@builtin": false, "cc-plugin-plugin-authoring@builtin": false \}/);
+  assert.match(script, /jq [^\n]*"\$settings" >"\$temp\/task-probe-settings\.json"/);
+  assert.match(script, /select\(\.name != "task"\) \| "the plugin \\\(\.name\) loaded"/);
+});
+
 test("run-task.sh drops the job's OIDC request variables before Claude Code starts", () => {
   assert.match(script, /unset ACTIONS_ID_TOKEN_REQUEST_URL ACTIONS_ID_TOKEN_REQUEST_TOKEN/);
   assert.ok(script.indexOf("unset ACTIONS_ID_TOKEN_REQUEST_URL") < script.indexOf('claude -p "/task:'));
