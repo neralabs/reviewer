@@ -137,7 +137,7 @@ The skill reviews code, tests, behavioural config and workflows in full, checks 
 | Level | Meaning | Effect on the verdict |
 |---|---|---|
 | **blocker** | A bug, security hole or data loss on a touched path; a regression against the base; or a breach of the repository's `REVIEW.md` bar | Any blocker means `REQUEST_CHANGES` |
-| **follow-up** | Real, but safe to merge and fix later: maintainability, a missing test (a blocker only when `REVIEW.md` makes it one), an inaccurate PR description | Doesn't block |
+| **follow-up** | Real, but safe to merge and fix later: maintainability, a missing test (a blocker only when `REVIEW.md` makes it one), an inaccurate PR description or changelog, unneeded or duplicated docs, or missing limits stated only in the PR body | Doesn't block |
 | **nit** | Wording, naming, small cleanups | Doesn't block. At most 5 are posted; the rest are counted in the summary |
 
 ## findings.json
