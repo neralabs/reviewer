@@ -73,13 +73,14 @@ The task workflow's agent job assumes a role the same way ([task.md](task.md#cal
 
 Runs Dependabot started get no OIDC role: GitHub gives them only Dependabot secrets. They use a Bedrock API key instead, chosen by the run's actor alone, never by which secret is set. Store it as the Dependabot secret `REVIEWER_BEDROCK_API_KEY`. Without dependency reviews (`dependencyUpdates`), no key is needed.
 
-[infra/bedrock.yml](../infra/bedrock.yml) is an example CloudFormation template for that Bedrock key. It creates:
+[infra/bedrock.yml](../infra/bedrock.yml) is an example CloudFormation template for Bedrock access. It creates:
 
-- an IAM user with no password or access keys, allowed only `bedrock:InvokeModel` and `bedrock:InvokeModelWithResponseStream` on the model or inference profile ARNs you give it (plus what a long-term Bedrock API key and Claude Code's model lookup need);
-- a monthly cost budget that emails a list of addresses past an alert threshold;
-- a budget action that, at the limit, attaches a deny-all-Bedrock policy to the user, so reviews fail until someone detaches it or the month ends.
+- GitHub's OIDC provider (unless you pass an existing one) and two IAM roles with `bedrock:InvokeModel` and `bedrock:InvokeModelWithResponseStream` on the model or inference profile ARNs you give it: one for review jobs (`ReviewRoleArn`), and optionally one for a repository's agent task (`TaskRoleArn`). Each trusts only the token subjects you list, which name a repository and a GitHub environment;
+- an IAM user with no password or access keys and the same model access (plus what a long-term Bedrock API key and Claude Code's model lookup need), for the Dependabot `REVIEWER_BEDROCK_API_KEY`;
+- a monthly cost budget, for the roles and the user together, that emails a list of addresses past an alert threshold;
+- a budget action that, at the limit, attaches a deny-all-Bedrock policy to the roles and the user, so reviews and tasks fail until someone detaches it or the month ends.
 
-Deploy it, then create a long-term Bedrock API key for the user and store it as `REVIEWER_BEDROCK_API_KEY`. The template's header lists the commands. Deploy it in an AWS account used only for the reviewer if you can, since the budget counts the whole account's spend.
+Deploy it, store `ReviewRoleArn` (and `TaskRoleArn` if you use the task workflow) as `REVIEWER_AWS_ROLE_ARN`, and — if you review Dependabot PRs — create a long-term Bedrock API key for the user and store it as the Dependabot secret `REVIEWER_BEDROCK_API_KEY`. The template's header lists the commands, and how to read a repository's token subject. Deploy it in an AWS account used only for the reviewer if you can, since the budget counts the whole account's spend.
 
 ## REVIEW.md
 

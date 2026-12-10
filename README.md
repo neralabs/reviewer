@@ -78,7 +78,7 @@ Commands addressed to the team (`@<org>/<team_slug> review`) work like commands 
 - Each run passes `max_budget_usd` (default 15) to Claude Code as a spend cap, and the review job times out after 30 minutes.
 - A PR with more changed lines than the summary-only threshold (default 50,000, excluding generated files) gets a summary-only pass unless someone asks for `review full`. The caller input `large_pr_lines` sets the threshold; a repository's `REVIEW.md` can override it.
 - Each run writes its token cost and duration, at list prices, to the job summary. Your provider's bill is the authority.
-- Set a spend limit with your provider as well. The Bedrock example includes a monthly budget that blocks the key at the limit.
+- Set a spend limit with your provider as well. The Bedrock example includes a monthly budget that blocks the roles and the key at the limit.
 
 ## Repository layout
 
@@ -99,7 +99,7 @@ schema/rules-pass.schema.json  what the rules pass returns
 poster/                        gate, context preparation, posting, the check (TypeScript run directly by Node 24)
 scripts/run-claude.sh          the locked-down claude -p invocation
 scripts/run-task.sh            the task workflow's claude -p invocation, behind the tool guard, and its probe
-infra/bedrock.yml              CloudFormation example: a scoped Bedrock key user and a monthly budget
+infra/bedrock.yml              CloudFormation example: OIDC roles and a key user scoped to one model, and a monthly budget
 templates/caller.yml           caller workflow that target repositories copy
 templates/check-caller.yml     caller for the check workflow
 templates/task-caller.yml      caller for the task workflow
