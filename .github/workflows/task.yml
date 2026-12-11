@@ -230,7 +230,7 @@ jobs:
       # that expire mid-run stop the model. The role's maximum session duration must allow it.
       - name: Assume the model's role
         if: steps.plan-outputs.outputs.run == 'model'
-        uses: aws-actions/configure-aws-credentials@v5
+        uses: aws-actions/configure-aws-credentials@v6
         with:
           role-to-assume: ${{ inputs.aws_role_arn }}
           aws-region: ${{ inputs.aws_region }}
