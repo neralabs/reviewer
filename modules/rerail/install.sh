@@ -5,6 +5,7 @@
 #   RERAIL_PACKAGE       the rerail_package input: an npm spec, a tarball URL, or remote:<version>; when empty, the
 #                        release pin/package.json pins, which the module is tested with
 #   RERAIL_PACKS         space-separated rule pack ids, each added with `rerail packs add`
+#   RERAIL_PACK_TAG      the rerail_pack_tag input: when set, each of RERAIL_PACKS is added at that npm dist-tag
 #   RESULTS_SINK_URL     for remote:<version>: the results sink, which also serves the Rerail tarball at
 #   RESULTS_SINK_TOKEN   <RESULTS_SINK_URL>/v1/packages/rerail/<version>.tgz, with this bearer token
 #
@@ -60,6 +61,10 @@ unset RESULTS_SINK_URL RESULTS_SINK_TOKEN RERAIL_PACKAGE_URL
 # Scripts stay on: Rerail's postinstall places its native engine.
 npm install --global "$source"
 rerail --version
+if [ -n "${RERAIL_PACK_TAG:-}" ] && ! [[ "$RERAIL_PACK_TAG" =~ ^[A-Za-z][0-9A-Za-z._-]*$ ]]; then
+  echo "::error::rerail_pack_tag must be an npm dist-tag, such as next"
+  exit 1
+fi
 for pack in ${RERAIL_PACKS:-}; do
-  rerail packs add "$pack"
+  rerail packs add "${pack}${RERAIL_PACK_TAG:+@$RERAIL_PACK_TAG}"
 done

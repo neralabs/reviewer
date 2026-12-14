@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Rerail module (docs/modules.md): installs Rerail, then scans and writes $MODULE_OUT/results.json (run.ts).
-# Module inputs: RERAIL_PACKAGE or RERAIL_PACKAGE_URL, RERAIL_PACKS, RERAIL_REPO_PACKS; RESULTS_SINK_URL and
+# Module inputs: RERAIL_PACKAGE or RERAIL_PACKAGE_URL, RERAIL_PACKS, RERAIL_REPO_PACKS, RERAIL_PACK_TAG; RESULTS_SINK_URL and
 # RESULTS_SINK_TOKEN only for RERAIL_PACKAGE=remote:<version>. Everything Rerail keeps lives in $MODULE_HOME.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"

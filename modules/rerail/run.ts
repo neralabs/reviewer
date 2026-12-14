@@ -1,6 +1,7 @@
 // Rerail module: a headless `rerail scan` (its `rerail.scan/1` output) turned into the reviewer's module result.
 // Called by run.sh after Rerail is installed. Inputs are the module contract's MODULE_* variables (docs/modules.md)
-// plus RERAIL_PACKS and RERAIL_REPO_PACKS: the packs, or, set beside `.rerail/packs.json`, a replacement for its packs.
+// plus RERAIL_PACKS and RERAIL_REPO_PACKS: the packs, or, set beside `.rerail/packs.json`, a replacement for its packs;
+// and RERAIL_PACK_TAG: an npm dist-tag every pack runs at instead of the version the file or the caller names.
 //
 // Trust: the scan reads its rules, and the packs `.rerail/packs.json` lists, from MODULE_BASE_SHA (--rules-ref). On a
 // Rerail that approves rules (0.2.2 and earlier), rules and packs are approved only from MODULE_BASE_CHECKOUT (the base
@@ -81,8 +82,8 @@ function rerail(cwd: string, args: readonly string[], env: NodeJS.ProcessEnv = p
   }
 }
 
-function git(cwd: string, args: string[]): string {
-  return execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+function git(cwd: string, args: string[], options: { input?: string; env?: NodeJS.ProcessEnv } = {}): string {
+  return execFileSync("git", args, { cwd, encoding: "utf8", input: options.input, env: options.env, stdio: ["pipe", "pipe", "pipe"] }).trim();
 }
 
 function isPlainRelative(rel: string): boolean {
@@ -115,11 +116,8 @@ function jsonField(path: string, field: string): string {
   return value;
 }
 
-/**
- * The `path` packs the base branch's `.rerail/packs.json` lists, or undefined when it has none. Rerail reads and
- * checks the file itself (neralabs/rerail#736); the module only needs its paths, to approve those packs.
- */
-export function listedRepoPacks(baseDir: string): string[] | undefined {
+/** The base branch's `.rerail/packs.json` and its packs list, or undefined when it has none. */
+function readPacksFile(baseDir: string): { doc: Record<string, unknown>; packs: unknown[] } | undefined {
   const file = join(baseDir, ".rerail", "packs.json");
   if (!existsSync(file)) return undefined;
   let doc: unknown;
@@ -130,9 +128,121 @@ export function listedRepoPacks(baseDir: string): string[] | undefined {
   }
   const packs = doc !== null && typeof doc === "object" && "packs" in doc ? doc.packs : undefined;
   if (!Array.isArray(packs)) throw new Error(".rerail/packs.json on the base branch has no packs list");
-  return packs.flatMap((pack: unknown) =>
+  return { doc: doc as Record<string, unknown>, packs };
+}
+
+/**
+ * The `path` packs the base branch's `.rerail/packs.json` lists, or undefined when it has none. Rerail reads and
+ * checks the file itself (neralabs/rerail#736); the module only needs its paths, to approve those packs.
+ */
+export function listedRepoPacks(baseDir: string): string[] | undefined {
+  return readPacksFile(baseDir)?.packs.flatMap((pack: unknown) =>
     pack !== null && typeof pack === "object" && "path" in pack && typeof pack.path === "string" ? [pack.path] : [],
   );
+}
+
+/** An npm dist-tag: a name, never a version or range, which npm would read as one. */
+const DIST_TAG = /^[A-Za-z][0-9A-Za-z._-]*$/;
+
+/** An exact version, the only kind `.rerail/packs.json` takes. */
+const EXACT_VERSION = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
+
+/** The version of package `name` that npm dist-tag `tag` points at, or undefined when npm has no such package or tag. */
+export type TagVersion = (name: string, tag: string) => string | undefined;
+
+/**
+ * Asks the registry (`npm view <name>@<tag> version`) from `cwd`, the module's home: never from the change's checkout,
+ * whose `.npmrc` could point npm at another registry. A 404, for the package or the tag, is undefined; any other
+ * failure throws.
+ */
+export function npmTagVersion(name: string, tag: string, cwd: string): string | undefined {
+  try {
+    const out = execFileSync(process.env.NPM_BIN || "npm", ["view", `${name}@${tag}`, "version", "--json"], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+    const version = out.trim() ? (JSON.parse(out) as unknown) : undefined;
+    if (typeof version !== "string") throw new Error(`npm view ${name}@${tag} printed no version`);
+    return version;
+  } catch (err) {
+    const e = err as { stdout?: string };
+    let code: unknown;
+    try {
+      code = (JSON.parse(e.stdout ?? "") as { error?: { code?: unknown } }).error?.code;
+    } catch {
+      // Not npm's JSON error: reported below.
+    }
+    if (code === "E404") return undefined;
+    throw failure(err, `npm view ${name}@${tag}`);
+  }
+}
+
+/**
+ * The package a pack id in `.rerail/packs.json` names, as Rerail reads it: a package name (`rerail-pack-<id>`,
+ * `@<scope>/rerail-pack-<id>`) is itself, and a bare id is Rerail's own pack, `@neralabs/rerail-pack-<id>`.
+ */
+export function packPackage(id: string): string {
+  return /(^|\/)rerail-pack-/.test(id) ? id : `@neralabs/rerail-pack-${id}`;
+}
+
+/**
+ * The base branch's `.rerail/packs.json` with every pack at the version npm dist-tag `tag` points at: a published pack
+ * by its package, a `path` pack by the scoped package its package.json names, keeping each entry's `folders` and
+ * `config`. A pack with no version on the tag (never published to it, no package.json, or an unscoped name, which
+ * anyone could publish) is left out, and `skipped` says which. So the scan runs only packs npm serves on that tag,
+ * never the repository's own copy of one.
+ */
+export function packsAtTag(baseDir: string, tag: string, tagVersion: TagVersion): { file: string; skipped: string[] } {
+  const listed = readPacksFile(baseDir);
+  if (listed === undefined) throw new Error("rerail_pack_tag needs .rerail/packs.json on the base branch");
+  const skipped: string[] = [];
+  const packs = listed.packs.flatMap((entry: unknown) => {
+    if (entry === null || typeof entry !== "object") throw new Error(".rerail/packs.json on the base branch lists a pack that is not an object");
+    const { path, id, version: _pinned, ...rest } = entry as Record<string, unknown>;
+    let name: string;
+    if (typeof path === "string") {
+      const manifest = join(packDirUnder(baseDir, path), "package.json");
+      if (!existsSync(manifest)) {
+        skipped.push(`${path} (no package.json, so never published)`);
+        return [];
+      }
+      name = jsonField(manifest, "name");
+      if (!name.startsWith("@")) {
+        skipped.push(`${path} (${name} is not scoped, so its owner on npm can't be told from its name)`);
+        return [];
+      }
+    } else if (typeof id === "string") {
+      name = packPackage(id);
+    } else {
+      throw new Error(".rerail/packs.json on the base branch lists a pack with neither id nor path");
+    }
+    const version = tagVersion(name, tag);
+    if (version === undefined) {
+      skipped.push(`${typeof path === "string" ? `${path} (${name})` : name}`);
+      return [];
+    }
+    if (!EXACT_VERSION.test(version)) throw new Error(`npm says ${name}@${tag} is ${JSON.stringify(version)}, which is not an exact version`);
+    return [{ id: typeof path === "string" ? name : id, version, ...rest }];
+  });
+  return { file: `${JSON.stringify({ ...listed.doc, packs }, null, 2)}\n`, skipped };
+}
+
+/**
+ * A commit on top of `baseSha`, in `checkout`'s repository, that differs from it only in `.rerail/packs.json`, which
+ * holds `packsFile`. It is the scans' `--rules-ref`: the base branch's rules and the rewritten file, and nothing from
+ * the change. Nothing points at it, so git drops it with the runner.
+ */
+export function rulesRefWithPacksFile(checkout: string, home: string, baseSha: string, packsFile: string): string {
+  const blob = git(checkout, ["hash-object", "-w", "--stdin"], { input: packsFile });
+  const env = {
+    ...process.env,
+    GIT_INDEX_FILE: join(home, "packs-at-tag.index"),
+    GIT_AUTHOR_NAME: "reviewer",
+    GIT_AUTHOR_EMAIL: "reviewer@localhost",
+    GIT_COMMITTER_NAME: "reviewer",
+    GIT_COMMITTER_EMAIL: "reviewer@localhost",
+  };
+  git(checkout, ["read-tree", baseSha], { env });
+  git(checkout, ["update-index", "--add", "--cacheinfo", `100644,${blob},.rerail/packs.json`], { env });
+  const tree = git(checkout, ["write-tree"], { env });
+  return git(checkout, ["commit-tree", tree, "-p", baseSha, "-m", "The base branch's packs at an npm dist-tag"], { env });
 }
 
 /** A scan of an empty repository whose `.rerail/packs.json` lists no packs: what the installed Rerail does with it. */
@@ -241,7 +351,8 @@ function approvePacks(e: Env, approve: Approve): string[] {
   }
   if (readsPacksFile(e.home)) {
     console.log("Rerail module: the base branch's .rerail/packs.json decides the packs");
-    approveListedPacks(e.baseCheckout, listed, approve);
+    // At a tag the file lists published packs only (packsAtTag), which need no approval.
+    if (!e.packTag) approveListedPacks(e.baseCheckout, listed, approve);
     return [];
   }
   console.log("::notice::Rerail module: the base branch has .rerail/packs.json, but this Rerail doesn't read it (that needs a release with neralabs/rerail#736), so only .rerail/rules/ runs; name packs in rerail_packs or rerail_repo_packs to run them");
@@ -264,6 +375,19 @@ export function approveFromBase(e: Env): string[] {
   return packs.flatMap((p) => ["--pack", p]);
 }
 
+/**
+ * The scans' `--rules-ref`: the base branch's tip, or with `rerail_pack_tag`, while the base branch's
+ * `.rerail/packs.json` decides the packs, a commit on it whose file has each pack at the tag's version (packsAtTag).
+ * With the inputs deciding, install.sh added their packs at the tag already.
+ */
+function rulesRef(e: Env, packArgs: readonly string[], tagVersion: TagVersion): string {
+  if (!e.packTag || packArgs.length > 0 || listedRepoPacks(e.baseCheckout) === undefined) return e.baseSha;
+  const { file, skipped } = packsAtTag(e.baseCheckout, e.packTag, tagVersion);
+  for (const pack of skipped) console.log(`::notice::Rerail module: ${pack}: no version on npm's ${e.packTag} tag that the check can run, so it runs without it`);
+  console.log(`Rerail module: the base branch's .rerail/packs.json at npm's ${e.packTag} tag:\n${file}`);
+  return rulesRefWithPacksFile(e.checkout, e.home, e.baseSha, file);
+}
+
 export const LEVEL: Record<RuleMode, Level> = { block: "error", steer: "warning", log: "note" };
 
 export interface Env {
@@ -276,9 +400,18 @@ export interface Env {
   out: string;
   packs: string[];
   repoPacks: string[];
+  /** `rerail_pack_tag`: the npm dist-tag every pack runs at, or "" for the versions named. */
+  packTag: string;
 }
 
 const list = (value: string | undefined) => (value ?? "").split(/[\s,]+/).filter(Boolean);
+
+function packTagFrom(env: NodeJS.ProcessEnv): string {
+  const tag = (env.RERAIL_PACK_TAG ?? "").trim();
+  if (tag && !DIST_TAG.test(tag)) throw new Error(`rerail_pack_tag ${JSON.stringify(tag)} is not an npm dist-tag, such as next`);
+  if (tag && list(env.RERAIL_REPO_PACKS).length > 0) throw new Error("rerail_pack_tag runs packs published to npm, so it can't be set with rerail_repo_packs, which names packs in the repository");
+  return tag;
+}
 
 export function envFrom(env: NodeJS.ProcessEnv): Env {
   const need = (name: string) => {
@@ -296,6 +429,7 @@ export function envFrom(env: NodeJS.ProcessEnv): Env {
     out: need("MODULE_OUT"),
     packs: list(env.RERAIL_PACKS),
     repoPacks: list(env.RERAIL_REPO_PACKS),
+    packTag: packTagFrom(env),
   };
 }
 
@@ -362,9 +496,10 @@ export function toResult(scan: ScanResult, mode: Env["mode"], existing: Readonly
 }
 
 /** Scans, writes raw/, sink.json and results.json. Throws on a failure, which main() records. */
-export function scan(e: Env): void {
+export function scan(e: Env, tagVersion: TagVersion = (name, tag) => npmTagVersion(name, tag, e.home)): void {
   mkdirSync(join(e.out, "raw"), { recursive: true });
-  const rulesArgs = ["--rules-ref", e.baseSha, ...approveFromBase(e)];
+  const packArgs = approveFromBase(e);
+  const rulesArgs = ["--rules-ref", rulesRef(e, packArgs, tagVersion), ...packArgs];
   const scope = e.mode === "diff" ? ["--scope", "git-diff", "--base", e.mergeBase] : ["--scope", "repository"];
   const head = runScan(e.checkout, [...scope, ...rulesArgs]);
   writeFileSync(join(e.out, "raw", "scan.json"), `${JSON.stringify(head, null, 2)}\n`);

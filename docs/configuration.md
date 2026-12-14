@@ -28,6 +28,7 @@ Passed under `with:` in the caller.
 | `rerail_package` | no | `""` | What to install Rerail from: an npm spec, a tarball URL, or `remote:<version>` from the results sink. Empty installs the release the reviewer pins and tests with, in `modules/rerail/pin/package.json` ([rerail.md](rerail.md)). |
 | `rerail_packs` | no | `""` | Rerail's own rule packs, space-separated ids. When the base branch has `.rerail/packs.json`, its packs run while both pack inputs are empty; set, these replace them ([rerail.md](rerail.md#which-packs-run)). |
 | `rerail_repo_packs` | no | `""` | Rule packs in the repository, space-separated paths from its root. Taken from the base branch only and approved there. Like `rerail_packs`, set beside `.rerail/packs.json` it replaces the file's packs. |
+| `rerail_pack_tag` | no | `""` | An npm dist-tag, such as `next`: every pack runs at the version it points at, and a pack with no version there is left out. Not with `rerail_repo_packs` ([rerail.md](rerail.md#packs-at-a-dist-tag)). |
 | `send_results` | no | `false` | Send the modules' results to the results sink ([modules.md](modules.md#the-results-sink), [privacy.md](privacy.md)). |
 | `claude_code_version` | no | pinned in `review.yml` | Version of `@anthropic-ai/claude-code` to install. Change it only together with a reviewer release that was tested with it. |
 

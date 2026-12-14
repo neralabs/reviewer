@@ -18,6 +18,8 @@ for approving the packs `.rerail/packs.json` lists (Rerail reads that file only 
       # Left empty, the base branch's .rerail/packs.json decides; set, they replace its packs (see Which packs run):
       # rerail_packs: "" # Rerail's own packs by id, e.g. "typescript complexity"
       # rerail_repo_packs: "" # packs in this repository, paths from its root, e.g. packs/team
+      # Optional: every pack at the version this npm dist-tag points at (see Packs at a dist-tag):
+      # rerail_pack_tag: next
 ```
 
 The module installs Rerail ([modules/rerail/install.sh](../modules/rerail/install.sh)) from the first of these
@@ -65,6 +67,27 @@ a probe scan of an empty repository whose file lists no packs:
 
 With a Rerail that doesn't read the file, the inputs decide even when the file exists. If they are empty too, only
 `.rerail/rules/` runs, and the module logs a notice saying so.
+
+## Packs at a dist-tag
+
+`rerail_pack_tag` runs every pack at the version an npm dist-tag points at, such as `next`, instead of the version
+named. Paired with `rerail_package: "@neralabs/rerail@next"`, the check runs only what npm serves on that tag: the
+engine and the packs together, never a pack the repository keeps but hasn't published.
+
+- **`.rerail/packs.json` decides:** the module rewrites the base branch's file before the scans. Each published pack
+  takes the version the tag points at. A `path` pack becomes the package its `package.json` names, at that tag, when
+  that name is scoped (`@scope/…`): only the scope's owner can publish under it, while an unscoped name could be
+  anyone's. Each keeps its `folders` and `config`. A pack with no version on the tag, never published to it, with no
+  `package.json` or an unscoped name, is left out, with a notice naming it. npm is asked from the module's own
+  folder, so an `.npmrc` in the change can't choose the registry. The rewritten file goes into a commit on top of the base tip,
+  which differs from it in `.rerail/packs.json` alone, and both scans take that commit as `--rules-ref`. The rules in
+  `.rerail/rules/` are still the base branch's.
+- **The inputs decide:** each pack in `rerail_packs` is added at the tag (`rerail packs add <id>@<tag>`).
+- **With `rerail_repo_packs`:** refused. Those name packs in the repository, which the tag can't reach.
+
+A pack the tag's version of Rerail can't load fails the scan, as any listed pack that doesn't run does, and the check
+says it could not run. That is the point of pairing the two: an engine and a pack on the same tag that don't work
+together show up on the next pull request, not after a release.
 
 ## What it does
 
@@ -132,5 +155,5 @@ included.
 
 Two scans per pull request: the change, then the merge base for the files the change touches. With `.rerail/packs.json`,
 one or two more, of an empty repository, to find out what the installed Rerail does with the file. When the file
-decides, each scan fetches its published packs from npm (npm's cache first). On a repository the size of Rerail, this
+decides, each scan fetches its published packs from npm (npm's cache first). With `rerail_pack_tag`, one `npm view` per listed pack before the scans. On a repository the size of Rerail, this
 took a few seconds locally.
