@@ -4,7 +4,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, 
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { baselineOf, packDirUnder, parseScan, scan, toResult, type Env } from "../run.ts";
+import { baselineOf, envFrom, packDirUnder, packsAtTag, parseScan, scan, toResult, type Env, type TagVersion } from "../run.ts";
 
 const FIXTURE = new URL("./fixtures/rerail-scan.json", import.meta.url).pathname;
 const REAL = new URL("./fixtures/c3-scan-rerail.json", import.meta.url).pathname;
@@ -150,6 +150,7 @@ function workspace({ script = FAKE_RERAIL, packsFile }: { script?: string; packs
     out: join(root, "out"),
     packs: ["typescript"],
     repoPacks: ["packs/team"],
+    packTag: "",
   };
   return { root, env, bin, log: join(root, "calls.jsonl") };
 }
@@ -390,6 +391,74 @@ test("any other refused approval still fails the module, with Rerail's message",
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+/** What npm's `next` tag points at, for the packs the tests list; any other package or tag has no version there. */
+const NEXT: TagVersion = (name, tag) => (tag === "next" ? { "@neralabs/rerail-pack-complexity": "0.2.0", "@team/rerail-pack-team": "1.3.0" }[name] : undefined);
+
+test("at a tag, each listed pack runs at the tag's version, a path pack as its package, and a pack the tag lacks is left out", () => {
+  const { root, env } = workspace({
+    packsFile: {
+      packs: [
+        { id: "complexity", version: "0.1.8", config: { ceiling: 50 } },
+        { path: "packs/team", folders: ["src"] },
+        { id: "@acme/rerail-pack-sql", version: "1.2.0" },
+      ],
+    },
+  });
+  try {
+    const { file, skipped } = packsAtTag(env.baseCheckout, "next", NEXT);
+    assert.deepEqual(JSON.parse(file), {
+      schema: "rerail.packs/1",
+      packs: [
+        { id: "complexity", version: "0.2.0", config: { ceiling: 50 } },
+        { id: "@team/rerail-pack-team", version: "1.3.0", folders: ["src"] },
+      ],
+    });
+    assert.deepEqual(skipped, ["@acme/rerail-pack-sql"]);
+    // A path pack npm has nothing of on the tag is left out too, named by its path and package.
+    assert.deepEqual(packsAtTag(env.baseCheckout, "beta", NEXT).skipped, ["@neralabs/rerail-pack-complexity", "packs/team (@team/rerail-pack-team)", "@acme/rerail-pack-sql"]);
+    // A version npm answers that isn't exact never reaches the file.
+    assert.throws(() => packsAtTag(env.baseCheckout, "next", () => "^1.0.0"), /is "\^1\.0\.0", which is not an exact version/);
+    // An unscoped name could be anyone's on npm, so a path pack under one is never swapped for it.
+    writeFileSync(join(env.baseCheckout, "packs", "team", "package.json"), JSON.stringify({ name: "rerail-pack-team" }));
+    const unscoped = packsAtTag(env.baseCheckout, "next", () => "1.0.0");
+    assert.deepEqual(JSON.parse(unscoped.file).packs.map((p: { id: string }) => p.id), ["complexity", "@acme/rerail-pack-sql"]);
+    assert.match(unscoped.skipped[0]!, /^packs\/team \(rerail-pack-team is not scoped/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("at a tag, both scans read the base branch's rules with the file rewritten, and the base's path packs are not approved", () => {
+  const { root, env, bin, log } = workspace({ packsFile: { packs: [{ id: "complexity", version: "0.1.8" }, { path: "packs/team" }] } });
+  try {
+    withFake(bin, log, () => scan({ ...env, packs: [], repoPacks: [], packTag: "next" }, NEXT), READS_FILE);
+    const all = calls(log);
+    assert.deepEqual(all.filter((c) => c.args[0] !== "scan").map((c) => c.args), [["rules", "approve", "base-rule", "--repo", env.baseCheckout]]);
+    const [, head, mergeBase] = all.filter((c) => c.args[0] === "scan");
+    const ref = head!.args[head!.args.indexOf("--rules-ref") + 1]!;
+    assert.notEqual(ref, env.baseSha);
+    assert.deepEqual(mergeBase!.args.slice(5), ["--rules-ref", ref, "--json"]);
+    const git = (...args: string[]) => execFileSync("git", args, { cwd: env.checkout, encoding: "utf8" }).trim();
+    // On top of the base tip, differing from it in the packs file alone.
+    assert.equal(git("rev-parse", `${ref}^`), env.baseSha);
+    assert.equal(git("diff", "--name-only", env.baseSha, ref), ".rerail/packs.json");
+    assert.deepEqual(JSON.parse(git("show", `${ref}:.rerail/packs.json`)).packs, [
+      { id: "complexity", version: "0.2.0" },
+      { id: "@team/rerail-pack-team", version: "1.3.0" },
+    ]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("rerail_pack_tag must be a dist-tag, and can't be set with rerail_repo_packs", () => {
+  const base = { MODULE_MODE: "diff", MODULE_CHECKOUT: "c", MODULE_BASE_CHECKOUT: "b", MODULE_BASE_SHA: "s", MODULE_MERGE_BASE: "m", MODULE_HOME: "h", MODULE_OUT: "o" };
+  assert.equal(envFrom({ ...base, RERAIL_PACK_TAG: " next " }).packTag, "next");
+  assert.equal(envFrom(base).packTag, "");
+  for (const tag of ["0.2.0", "^0.2", "latest next"]) assert.throws(() => envFrom({ ...base, RERAIL_PACK_TAG: tag }), /is not an npm dist-tag/, tag);
+  assert.throws(() => envFrom({ ...base, RERAIL_PACK_TAG: "next", RERAIL_REPO_PACKS: "packs/team" }), /can't be set with rerail_repo_packs/);
 });
 
 test("repository mode scans the branch with its own rules and no merge-base scan", () => {

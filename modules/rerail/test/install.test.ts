@@ -63,6 +63,18 @@ test("an npm spec or URL installs as given, then each pack is added", () => {
   assert.deepEqual(calls, ["npm install --global @neralabs/rerail@0.2.0", "npm-env unset unset", "rerail --version", "rerail packs add rerail", "rerail packs add example/node"]);
 });
 
+test("with rerail_pack_tag each pack is added at that npm dist-tag, and a tag that isn't one is refused", () => {
+  const tagged = run({ RERAIL_PACKAGE: "@neralabs/rerail@next", RERAIL_PACKS: "complexity typescript", RERAIL_PACK_TAG: "next" });
+  assert.equal(tagged.status, 0, tagged.out);
+  assert.deepEqual(tagged.calls.slice(-2), ["rerail packs add complexity@next", "rerail packs add typescript@next"]);
+  for (const tag of ["0.2.0", "^0.2.0", "next tag", "--ignore-scripts=false"]) {
+    const refused = run({ RERAIL_PACKS: "complexity", RERAIL_PACK_TAG: tag });
+    assert.equal(refused.status, 1, tag);
+    assert.match(refused.out, /rerail_pack_tag must be an npm dist-tag/);
+    assert.ok(!refused.calls.some((c) => c.startsWith("rerail packs")), tag);
+  }
+});
+
 test("the secret RERAIL_PACKAGE_URL wins over the input, even a remote: one", () => {
   const { status, calls } = run({ RERAIL_PACKAGE: "remote:0.2.0", RERAIL_PACKAGE_URL: "https://files.example/r.tgz", ...REMOTE });
   assert.equal(status, 0);
