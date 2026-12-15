@@ -1,9 +1,9 @@
 {
   "schema": "rerail.packs/1",
   "packs": [
-    { "id": "complexity", "version": "0.1.9" },
-    { "id": "javascript", "version": "0.2.0" },
-    { "id": "typescript", "version": "0.2.0" },
+    { "id": "complexity", "version": "0.3.0" },
+    { "id": "javascript", "version": "0.3.0" },
+    { "id": "typescript", "version": "0.3.0" },
     { "path": "packs/reviewer" }
   ]
 }
