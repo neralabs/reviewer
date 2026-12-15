@@ -151,14 +151,16 @@ function holds({ op, v }: Comparator, x: Version): boolean {
   return op === "<" ? c < 0 : op === "<=" ? c <= 0 : op === ">" ? c > 0 : op === ">=" ? c >= 0 : c === 0;
 }
 
-export function satisfies(text: string, range: string): boolean {
+export function satisfies(text: string, range: string, options: { includePrerelease?: boolean } = {}): boolean {
   const x = parseVersion(text);
   const sets = parseRange(range);
   if (!x || !sets) return false;
   return sets.some(
     (set) =>
       set.every((c) => holds(c, x)) &&
-      (!x.pre.length || set.some(({ v }) => v.pre.length > 0 && v.major === x.major && v.minor === x.minor && v.patch === x.patch)),
+      (options.includePrerelease === true ||
+        !x.pre.length ||
+        set.some(({ v }) => v.pre.length > 0 && v.major === x.major && v.minor === x.minor && v.patch === x.patch)),
   );
 }
 
@@ -177,9 +179,9 @@ const MAX_MANIFEST_BYTES = 16 * 1024;
 const MAX_CORE_LENGTH = 256;
 
 /**
- * The core range the base branch's `.rerail/rerail.json` names, as Rerail reads the file (`{ "core": "<range>" }`, no
- * other key), or undefined when there is no such file. Throws on a symlink, a file that isn't a regular one or is over
- * 16 KiB, and on any other shape.
+ * The `core` range the base branch's `.rerail/rerail.json` names, or undefined when there is no such file. Extra keys
+ * are ignored here so a future manifest field paired with a higher `core` installs the newer Rerail instead of failing
+ * before install. Throws on a symlink, a file that isn't a regular one or is over 16 KiB, or a missing/invalid `core`.
  */
 export function coreRange(baseDir: string): string | undefined {
   const folder = lstatSync(join(baseDir, ".rerail"), { throwIfNoEntry: false });
@@ -211,7 +213,7 @@ export function coreRange(baseDir: string): string | undefined {
     throw new Error(`${MANIFEST} on the base branch is not JSON: ${(err as Error).message}`);
   }
   const shape = `${MANIFEST} on the base branch must be { "core": "<semver range>" }`;
-  if (doc === null || typeof doc !== "object" || Array.isArray(doc) || !("core" in doc) || Object.keys(doc).length !== 1) throw new Error(shape);
+  if (doc === null || typeof doc !== "object" || Array.isArray(doc) || !("core" in doc)) throw new Error(shape);
   const core = doc.core;
   if (typeof core !== "string" || core.length > MAX_CORE_LENGTH) throw new Error(`${shape}, a string of at most ${MAX_CORE_LENGTH} characters`);
   const range = core.trim();
@@ -239,7 +241,7 @@ export function publishedVersions(cwd: string): string[] {
  */
 export function releaseFor(baseDir: string, pin: string, published: () => readonly string[]): string {
   const range = baseDir ? coreRange(baseDir) : undefined;
-  if (range === undefined || satisfies(pin, range)) return pin;
+  if (range === undefined || satisfies(pin, range, { includePrerelease: true })) return pin;
   const best = maxSatisfying(published(), range);
   if (best === undefined) throw new Error(`the base branch's ${MANIFEST} needs Rerail ${range}, and npm has no @neralabs/rerail release in that range`);
   console.error(`Rerail module: the base branch's ${MANIFEST} needs Rerail ${range}, which the pinned ${pin} is outside, so ${best}, the newest release in it, is installed`);
