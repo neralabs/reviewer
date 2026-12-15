@@ -147,6 +147,27 @@ const DIST_TAG = /^[A-Za-z][0-9A-Za-z._-]*$/;
 /** An exact version, the only kind `.rerail/packs.json` takes. */
 const EXACT_VERSION = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
 
+/**
+ * Rerail publishes its engine to `canary` on every merge to its main, and its packs to `next` only: a pack with no
+ * version on `canary` is taken from `next`, as Rerail itself fetches one (its PACK_FALLBACK_TAG).
+ */
+const PACK_FALLBACK_TAG = "next";
+
+/** A scoped npm package name (`@scope/name`): only the scope's owner can publish under it. */
+const SCOPED_NAME = /^@[^/\s]+\/[^/\s]+$/;
+
+/**
+ * The scoped package a `path` pack in `dir` publishes as, or undefined when it is the repository's own: no
+ * package.json, `"private": true`, or a name that isn't scoped, which anyone could publish.
+ */
+function publishedAs(dir: string): string | undefined {
+  const manifest = join(dir, "package.json");
+  if (!existsSync(manifest)) return undefined;
+  const pkg: unknown = JSON.parse(readFileSync(manifest, "utf8"));
+  if (pkg === null || typeof pkg !== "object" || ("private" in pkg && pkg.private === true)) return undefined;
+  return "name" in pkg && typeof pkg.name === "string" && SCOPED_NAME.test(pkg.name) ? pkg.name : undefined;
+}
+
 /** The version of package `name` that npm dist-tag `tag` points at, or undefined when npm has no such package or tag. */
 export type TagVersion = (name: string, tag: string) => string | undefined;
 
@@ -183,37 +204,35 @@ export function packPackage(id: string): string {
 }
 
 /**
- * The base branch's `.rerail/packs.json` with every pack at the version npm dist-tag `tag` points at: a published pack
- * by its package, a `path` pack by the scoped package its package.json names, keeping each entry's `folders` and
- * `config`. A pack with no version on the tag (never published to it, no package.json, or an unscoped name, which
- * anyone could publish) is left out, and `skipped` says which. So the scan runs only packs npm serves on that tag,
- * never the repository's own copy of one.
+ * The base branch's `.rerail/packs.json` with every published pack at the version npm dist-tag `tag` points at (at
+ * `canary`, `next` for a pack with none there): a published pack by its package, a `path` pack by the scoped package
+ * its package.json names, keeping each entry's `folders` and `config`. A published pack with no version on the tag is
+ * left out, and `skipped` says which, so a public pack never runs from the repository's copy at a tag. A `path` pack
+ * the repository keeps for itself (no package.json, `"private": true`, or an unscoped name) stays as the file lists
+ * it, and `kept` says which: the scan reads it from the base branch through `--rules-ref`.
  */
-export function packsAtTag(baseDir: string, tag: string, tagVersion: TagVersion): { file: string; skipped: string[] } {
+export function packsAtTag(baseDir: string, tag: string, tagVersion: TagVersion): { file: string; skipped: string[]; kept: string[] } {
   const listed = readPacksFile(baseDir);
   if (listed === undefined) throw new Error("rerail_pack_tag needs .rerail/packs.json on the base branch");
   const skipped: string[] = [];
+  const kept: string[] = [];
   const packs = listed.packs.flatMap((entry: unknown) => {
     if (entry === null || typeof entry !== "object") throw new Error(".rerail/packs.json on the base branch lists a pack that is not an object");
     const { path, id, version: _pinned, ...rest } = entry as Record<string, unknown>;
     let name: string;
     if (typeof path === "string") {
-      const manifest = join(packDirUnder(baseDir, path), "package.json");
-      if (!existsSync(manifest)) {
-        skipped.push(`${path} (no package.json, so never published)`);
-        return [];
+      const published = publishedAs(packDirUnder(baseDir, path));
+      if (published === undefined) {
+        kept.push(path);
+        return [entry];
       }
-      name = jsonField(manifest, "name");
-      if (!name.startsWith("@")) {
-        skipped.push(`${path} (${name} is not scoped, so its owner on npm can't be told from its name)`);
-        return [];
-      }
+      name = published;
     } else if (typeof id === "string") {
       name = packPackage(id);
     } else {
       throw new Error(".rerail/packs.json on the base branch lists a pack with neither id nor path");
     }
-    const version = tagVersion(name, tag);
+    const version = tagVersion(name, tag) ?? (tag === "canary" ? tagVersion(name, PACK_FALLBACK_TAG) : undefined);
     if (version === undefined) {
       skipped.push(`${typeof path === "string" ? `${path} (${name})` : name}`);
       return [];
@@ -221,7 +240,7 @@ export function packsAtTag(baseDir: string, tag: string, tagVersion: TagVersion)
     if (!EXACT_VERSION.test(version)) throw new Error(`npm says ${name}@${tag} is ${JSON.stringify(version)}, which is not an exact version`);
     return [{ id: typeof path === "string" ? name : id, version, ...rest }];
   });
-  return { file: `${JSON.stringify({ ...listed.doc, packs }, null, 2)}\n`, skipped };
+  return { file: `${JSON.stringify({ ...listed.doc, packs }, null, 2)}\n`, skipped, kept };
 }
 
 /**
@@ -351,8 +370,10 @@ function approvePacks(e: Env, approve: Approve): string[] {
   }
   if (readsPacksFile(e.home)) {
     console.log("Rerail module: the base branch's .rerail/packs.json decides the packs");
-    // At a tag the file lists published packs only (packsAtTag), which need no approval.
-    if (!e.packTag) approveListedPacks(e.baseCheckout, listed, approve);
+    // At a tag the file keeps only the repository's own path packs as path packs (packsAtTag); the published ones
+    // need no approval.
+    const local = e.packTag ? listed.filter((rel) => publishedAs(packDirUnder(e.baseCheckout, rel)) === undefined) : listed;
+    approveListedPacks(e.baseCheckout, local, approve);
     return [];
   }
   console.log("::notice::Rerail module: the base branch has .rerail/packs.json, but this Rerail doesn't read it (that needs a release with neralabs/rerail#736), so only .rerail/rules/ runs; name packs in rerail_packs or rerail_repo_packs to run them");
@@ -382,8 +403,9 @@ export function approveFromBase(e: Env): string[] {
  */
 function rulesRef(e: Env, packArgs: readonly string[], tagVersion: TagVersion): string {
   if (!e.packTag || packArgs.length > 0 || listedRepoPacks(e.baseCheckout) === undefined) return e.baseSha;
-  const { file, skipped } = packsAtTag(e.baseCheckout, e.packTag, tagVersion);
+  const { file, skipped, kept } = packsAtTag(e.baseCheckout, e.packTag, tagVersion);
   for (const pack of skipped) console.log(`::notice::Rerail module: ${pack}: no version on npm's ${e.packTag} tag that the check can run, so it runs without it`);
+  for (const pack of kept) console.log(`Rerail module: ${pack} is the repository's own pack, so it runs from the base branch`);
   console.log(`Rerail module: the base branch's .rerail/packs.json at npm's ${e.packTag} tag:\n${file}`);
   return rulesRefWithPacksFile(e.checkout, e.home, e.baseSha, file);
 }
