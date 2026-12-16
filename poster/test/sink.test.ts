@@ -105,3 +105,96 @@ test("the sink sends what each module handed it, and refuses anything that isn't
     rmSync(work, { recursive: true, force: true });
   }
 });
+
+test("buildBatch never emits an empty or oversized rerailVersion header", () => {
+  const ctx = { repository: "example/app", runId: "42", runAttempt: "1", kind: "pr", toolVersion: "", now: 1793750500000 };
+  const headerOf = (toolVersion: string) => JSON.parse(buildBatch([{ type: "scan", id: "s1" }], { ...ctx, toolVersion }).body.split("\n")[0]!) as { rerailVersion: string };
+  assert.equal(headerOf("").rerailVersion, "unknown");
+  assert.equal(headerOf("   ").rerailVersion, "unknown");
+  assert.equal(headerOf(" 0.3.0 ").rerailVersion, "0.3.0");
+  assert.equal(headerOf("v".repeat(300)).rerailVersion.length, 256);
+});
+
+test("sinkRecords recovers toolVersion from sink.json after a module failure or timeout, or falls back to unknown", () => {
+  const work = mkdtempSync(join(tmpdir(), "sink-timeout-"));
+  try {
+    mkdirSync(join(work, "modules", "rerail"), { recursive: true });
+    writeFileSync(join(work, "modules", "index.json"), JSON.stringify(["rerail"]));
+    writeFileSync(
+      join(work, "modules", "rerail", "results.json"),
+      JSON.stringify({
+        schema: "reviewer.module-results/1",
+        module: "rerail",
+        version: "",
+        mode: "diff",
+        status: "failed",
+        error: "run.sh: spawnSync bash ETIMEDOUT",
+        checks: [],
+        findings: [],
+      }),
+    );
+
+    // Exact timeout-after-sink.json shape: results.json has version "" while sink.json has the head rerail.scan/1 record.
+    const scan = load(FIXTURE);
+    writeFileSync(join(work, "modules", "rerail", "sink.json"), JSON.stringify([{ ...scan, type: "scan", id: scan.scanId }]));
+    const fromScan = sinkRecords(work);
+    assert.equal(fromScan.records.length, 1);
+    assert.equal(fromScan.toolVersion, "0.2.0");
+    const header = JSON.parse(buildBatch(fromScan.records, { repository: "example/app", runId: "1", runAttempt: "1", kind: "pr", toolVersion: fromScan.toolVersion, now: 1 }).body.split("\n")[0]!) as { rerailVersion: string };
+    assert.equal(header.rerailVersion, "0.2.0");
+
+    // Fallback record fields when tool.version is absent.
+    writeFileSync(join(work, "modules", "rerail", "sink.json"), JSON.stringify([{ type: "scan", id: "s1", toolVersion: "0.3.1" }]));
+    assert.equal(sinkRecords(work).toolVersion, "0.3.1");
+    writeFileSync(join(work, "modules", "rerail", "sink.json"), JSON.stringify([{ type: "scan", id: "s1", rerailVersion: "0.3.2" }]));
+    assert.equal(sinkRecords(work).toolVersion, "0.3.2");
+
+    // No version anywhere: falls back to "unknown" when records are present, "" when empty.
+    writeFileSync(join(work, "modules", "rerail", "sink.json"), JSON.stringify([{ type: "scan", id: "s1" }]));
+    assert.equal(sinkRecords(work).toolVersion, "unknown");
+    writeFileSync(join(work, "modules", "rerail", "sink.json"), JSON.stringify([]));
+    assert.deepEqual(sinkRecords(work), { records: [], toolVersion: "" });
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});
+
+test("send surfaces sanitized 4xx response details without leaking tokens, URLs or secrets", async () => {
+  const respond = (body: string, status: number, contentType = "application/json") =>
+    (async () => new Response(body, { status, headers: { "content-type": contentType } })) as unknown as typeof fetch;
+
+  // Remote JSON error body is surfaced verbatim.
+  await assert.rejects(
+    sendBatch("https://sink.example", "secret-token", batch, { ...noWait, fetchImpl: respond(JSON.stringify({ error: "rerailVersion must be a non-empty string" }), 400) }),
+    /the remote rejected the batch \(400\): rerailVersion must be a non-empty string$/,
+  );
+
+  // JSON message field and plain text bodies are surfaced; HTML error pages are omitted.
+  await assert.rejects(
+    sendBatch("https://sink.example", "secret-token", batch, { ...noWait, fetchImpl: respond(JSON.stringify({ message: "invalid header" }), 400) }),
+    /the remote rejected the batch \(400\): invalid header$/,
+  );
+  await assert.rejects(
+    sendBatch("https://sink.example", "secret-token", batch, { ...noWait, fetchImpl: respond("bad ndjson\nline 2", 400, "text/plain") }),
+    /the remote rejected the batch \(400\): bad ndjson line 2$/,
+  );
+  await assert.rejects(
+    sendBatch("https://sink.example", "secret-token", batch, { ...noWait, fetchImpl: respond("<html><body>Bad Request</body></html>", 400, "text/html") }),
+    /the remote rejected the batch \(400\)$/,
+  );
+
+  // Tokens, URLs, hostnames, credentials and long bodies are redacted and truncated.
+  const leaky = JSON.stringify({
+    error: `bad request for https://sink.example/v1/batches on sink.example with Bearer secret-token and secret-token and sk-ant-abcdefghijklmnop ${"x".repeat(300)}`,
+  });
+  await assert.rejects(
+    sendBatch("https://sink.example", "secret-token", batch, { ...noWait, fetchImpl: respond(leaky, 400) }),
+    (err: Error) => {
+      assert.match(err.message, /^the remote rejected the batch \(400\): /);
+      assert.doesNotMatch(err.message, /secret-token|sink\.example|sk-ant-/);
+      assert.ok(err.message.endsWith("…"), err.message);
+      assert.ok(err.message.length < 260, err.message);
+      return true;
+    },
+  );
+});

@@ -122,6 +122,8 @@ test("a module's result must keep to the contract, or the whole result counts as
     assert.match(parsed.error ?? "", why);
     assert.deepEqual(parsed.findings, []);
   }
+  assert.equal(parseModuleResult(result([], { status: "failed", version: "0.3.0", error: "merge-base failed" }), "m", "diff").version, "0.3.0");
+  assert.equal(parseModuleResult(result([], { module: "other", status: "failed", version: "0.3.0", error: "wrong" }), "m", "diff").version, "");
 });
 
 test("repository mode marks everything existing and has no merge base to count, whatever the module said", () => {

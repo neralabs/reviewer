@@ -62,13 +62,33 @@ function readSinkFile(path: string, module: string): SinkRecord[] {
   return records;
 }
 
-/** The records each module handed the sink (its sink.json), and the version of the first module that sent any. */
+function nonEmptyString(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+}
+
+function recordToolVersion(record: SinkRecord): string | undefined {
+  const tool = record.tool;
+  const nested = typeof tool === "object" && tool !== null ? (tool as { version?: unknown }).version : undefined;
+  return nonEmptyString(nested) ?? nonEmptyString(record.toolVersion) ?? nonEmptyString(record.rerailVersion);
+}
+
+/**
+ * The records each module handed the sink (its sink.json), and the version of the first module that sent any.
+ * When a module failed or timed out after writing sink.json, its results.json version may be empty; fall back
+ * to the records' tool version, or "unknown" so the batch header never carries an empty rerailVersion.
+ */
 export function sinkRecords(work: string): { records: SinkRecord[]; toolVersion: string } {
   const handed = readModuleResults(work)
     .map((r) => ({ r, path: join(work, "modules", r.module, "sink.json") }))
     .filter(({ path }) => existsSync(path))
     .map(({ r, path }) => ({ version: r.version, records: readSinkFile(path, r.module) }));
-  return { records: handed.flatMap((h) => h.records), toolVersion: handed.find((h) => h.records.length)?.version ?? "" };
+  const withRecords = handed.filter((h) => h.records.length > 0);
+  const toolVersion =
+    withRecords.map((h) => nonEmptyString(h.version) ?? h.records.map(recordToolVersion).find(Boolean)).find(Boolean) ??
+    (withRecords.length > 0 ? "unknown" : "");
+  return { records: withRecords.flatMap((h) => h.records), toolVersion };
 }
 
 export async function sendCommand([kind]: string[]): Promise<void> {
