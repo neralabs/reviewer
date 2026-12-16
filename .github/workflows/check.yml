@@ -39,7 +39,7 @@ on:
         type: string
         default: no-new
       rerail_package:
-        description: Rerail module. What `npm install --global` installs Rerail from (an npm spec or a tarball URL), or `remote:<version>` to download it from the results sink. Empty installs `@neralabs/rerail` at rerail_pack_tag when that is set; else the release the reviewer pins and tests the module with (modules/rerail/pin/package.json), unless the base branch's `.rerail/rerail.json` names a `core` range the pin is outside, in which case the newest release npm has in that range. The secret RERAIL_PACKAGE_URL, when set, is used instead.
+        description: Rerail module. What `npm install --global` installs Rerail from (an npm spec or a tarball URL), or `remote:<version>` to download it from the results sink. Empty installs the Rerail release the reviewer pins and tests the module with (modules/rerail/pin/package.json). The secret RERAIL_PACKAGE_URL, when set, is used instead.
         required: false
         type: string
         default: ""
@@ -54,7 +54,7 @@ on:
         type: string
         default: ""
       rerail_pack_tag:
-        description: Rerail module. An npm dist-tag, such as `next` or `canary`, that every pack runs at instead of the version named. With rerail_package empty, Rerail itself installs at the tag too, so this one input moves the engine and the packs together. At `canary`, a pack with no version there runs at `next`, where Rerail publishes its packs. With the base branch's `.rerail/packs.json` deciding, each published pack it lists runs at the tag's version, a `path` pack as the scoped package its package.json names, keeping its folders and config; a published pack with no version on the tag is left out, with a notice. A `path` pack the repository keeps for itself (marked private, with no package.json, or with an unscoped name) stays as listed and runs from the base branch. Each pack in rerail_packs is added at the tag. Not with rerail_repo_packs (docs/rerail.md).
+        description: Rerail module. An npm dist-tag, such as `next`, that every pack runs at instead of the version named. With the base branch's `.rerail/packs.json` deciding, each pack it lists runs at the version that tag points at, a `path` pack as the scoped package its package.json names, keeping its folders and config; a pack with no version on the tag is left out, with a notice, and a `path` pack runs from the base branch. Each pack in rerail_packs is added at the tag. Not with rerail_repo_packs (docs/rerail.md).
         required: false
         type: string
         default: ""

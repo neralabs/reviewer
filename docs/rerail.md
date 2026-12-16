@@ -13,13 +13,12 @@ for approving the packs `.rerail/packs.json` lists (Rerail reads that file only 
 ```yaml
     with:
       modules: rerail
-      # Optional: left out, the release the reviewer pins, or the one rerail_pack_tag or .rerail/rerail.json asks for
-      # (see below). Or a tarball URL, or remote:<version>.
+      # Optional: the release the reviewer pins when left out. Or a tarball URL, or remote:<version>.
       # rerail_package: "@neralabs/rerail@<version>"
       # Left empty, the base branch's .rerail/packs.json decides; set, they replace its packs (see Which packs run):
       # rerail_packs: "" # Rerail's own packs by id, e.g. "typescript complexity"
       # rerail_repo_packs: "" # packs in this repository, paths from its root, e.g. packs/team
-      # Optional: Rerail and every pack at the version this npm dist-tag points at (see Packs at a dist-tag):
+      # Optional: every pack at the version this npm dist-tag points at (see Packs at a dist-tag):
       # rerail_pack_tag: next
 ```
 
@@ -34,32 +33,12 @@ sources:
    - the token reaches the install only, through a header file rather than curl's command line;
    - it is unset before `npm` runs, and before the scan.
 3. **`rerail_package`** as an npm spec or tarball URL.
-4. **`rerail_pack_tag`,** when `rerail_package` is empty: `@neralabs/rerail@<tag>`, the engine on the same tag as the
-   packs ([Packs at a dist-tag](#packs-at-a-dist-tag)).
-5. **The base branch's `.rerail/rerail.json`,** when the pinned release is outside the `core` range it names: the
-   newest release npm has in that range ([A Rerail range for the repository](#a-rerail-range-for-the-repository)).
-6. **The pinned release:** `@neralabs/rerail` at the exact version
+4. **The pinned release,** when `rerail_package` is empty: `@neralabs/rerail` at the exact version
    [modules/rerail/pin/package.json](../modules/rerail/pin/package.json) names. It is the release the module is tested
    with: CI installs it the same way, and Dependabot moves the pin, so a new Rerail reaches callers through a reviewer
-   release that passed with it.
-
-## A Rerail range for the repository
-
-A repository that needs a newer Rerail than the reviewer's pin says so in `.rerail/rerail.json`, the file Rerail itself
-reads for the same purpose:
-
-```json
-{
-  "core": ">=0.3.0"
-}
-```
-
-With `rerail_package` and `rerail_pack_tag` empty, the module reads the base branch's file, never the change's. The pin
-installs while it is in the range. Outside it, the module asks npm (`npm view @neralabs/rerail versions`, from its own
-folder) and installs the newest release in the range, read as npm reads ranges: a prerelease only when the range names
-one of the same `major.minor.patch`. The file must be a regular file of at most 16 KiB, not a symlink, holding exactly
-`{ "core": "<semver range>" }` of at most 256 characters. A file that isn't, or a range npm has no release in, fails
-the module, and the review goes on without it.
+   release that passed with it. When the base branch's `.rerail/rerail.json` names a `core` semver range
+   (`{ "core": ">=0.3.0" }`) npm has the pin outside of, npm installs from that range instead, and a range with no
+   release in it fails the install.
 
 ## Which packs run
 
@@ -93,30 +72,19 @@ With a Rerail that doesn't read the file, the inputs decide even when the file e
 
 ## Packs at a dist-tag
 
-`rerail_pack_tag` runs every pack at the version an npm dist-tag points at, such as `next` or `canary`, instead of the
-version named. With `rerail_package` empty, Rerail itself installs at the same tag, so one input moves the engine and
-the packs together. This is how a repository that follows Rerail's prereleases, Rerail itself included, runs the
-module:
-
-```yaml
-    with:
-      modules: rerail
-      rerail_pack_tag: canary # or next
-```
-
-Rerail publishes its engine to `canary` on every merge to its main, and its packs to `next` only. At `canary`, a pack
-with no version there runs at `next`, as Rerail itself fetches one.
+`rerail_pack_tag` runs every pack at the version an npm dist-tag points at, such as `next`, instead of the version
+named. Paired with `rerail_package: "@neralabs/rerail@next"`, the check runs the engine and the packs on that tag
+together.
 
 - **`.rerail/packs.json` decides:** the module rewrites the base branch's file before the scans. Each published pack
   takes the version the tag points at. A `path` pack becomes the package its `package.json` names, at that tag, when
-  that name is scoped (`@scope/…`) and the package isn't `"private": true`: only the scope's owner can publish under
-  it. Each keeps its `folders` and `config`. A published pack with no version on the tag is left out, with a notice
-  naming it, so a public pack never runs from the repository's copy. A `path` pack the repository keeps for itself,
-  `"private": true`, with no `package.json` or an unscoped name, stays as listed and runs from the base branch, as it
-  does without a tag. npm is asked from the module's own folder, so an `.npmrc` in the change can't choose the
-  registry. The rewritten file goes into a commit on top of the base tip, which differs from it in
-  `.rerail/packs.json` alone, and both scans take that commit as `--rules-ref`. The rules in `.rerail/rules/` and the
-  kept `path` packs are still the base branch's.
+  that name is scoped (`@scope/…`) and not `"private": true`: only the scope's owner can publish under it, while an
+  unscoped name could be anyone's. Each keeps its `folders` and `config`. A published pack with no version on the tag
+  is left out, with a notice naming it. Any other `path` pack, or one the tag has no version of (with a notice), stays
+  as listed and runs from the base branch. npm is asked from the module's own
+  folder, so an `.npmrc` in the change can't choose the registry. The rewritten file goes into a commit on top of the base tip,
+  which differs from it in `.rerail/packs.json` alone, and both scans take that commit as `--rules-ref`. The rules in
+  `.rerail/rules/` are still the base branch's.
 - **The inputs decide:** each pack in `rerail_packs` is added at the tag (`rerail packs add <id>@<tag>`).
 - **With `rerail_repo_packs`:** refused. Those name packs in the repository, which the tag can't reach.
 
@@ -131,10 +99,9 @@ In **diff mode** (a pull request):
 1. **Approval, from the base branch only.** A rule or pack that Rerail hasn't reviewed runs in `log` until a person
    approves it. The module approves, through Rerail's normal mechanism and with no special trust inside Rerail, only
    content from `MODULE_BASE_CHECKOUT`, the base branch's tip:
-   - with `.rerail/packs.json` and both inputs empty, each `path` pack the file lists (with `rerail_pack_tag`, each
-     one the repository keeps for itself) is resolved inside that checkout and approved
-     (`rerail rules approve <package name> --repo <base checkout>`); Rerail reads it from `--rules-ref`, so it isn't
-     added;
+   - with `.rerail/packs.json` and both inputs empty, each `path` pack the file lists is resolved inside that checkout
+     and approved (`rerail rules approve <package name> --repo <base checkout>`); Rerail reads it from `--rules-ref`,
+     so it isn't added;
    - otherwise, each path in `rerail_repo_packs` is resolved inside that checkout, added (`rerail packs add`) and
      approved (`rerail rules approve <package name>`);
    - each rule in the base branch's `.rerail/rules/` is approved too (`rerail rules approve <id>`).
@@ -191,5 +158,5 @@ included.
 
 Two scans per pull request: the change, then the merge base for the files the change touches. With `.rerail/packs.json`,
 one or two more, of an empty repository, to find out what the installed Rerail does with the file. When the file
-decides, each scan fetches its published packs from npm (npm's cache first). With `rerail_pack_tag`, one `npm view` per listed pack before the scans, two for a pack `canary` lacks. With a pin outside `.rerail/rerail.json`'s range, one `npm view` before the install. On a repository the size of Rerail, this
+decides, each scan fetches its published packs from npm (npm's cache first). With `rerail_pack_tag`, one `npm view` per listed pack before the scans. On a repository the size of Rerail, this
 took a few seconds locally.

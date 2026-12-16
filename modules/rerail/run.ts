@@ -206,16 +206,18 @@ export function packPackage(id: string): string {
 /**
  * The base branch's `.rerail/packs.json` with every published pack at the version npm dist-tag `tag` points at (at
  * `canary`, `next` for a pack with none there): a published pack by its package, a `path` pack by the scoped package
- * its package.json names, keeping each entry's `folders` and `config`. A published pack with no version on the tag is
- * left out, and `skipped` says which, so a public pack never runs from the repository's copy at a tag. A `path` pack
- * the repository keeps for itself (no package.json, `"private": true`, or an unscoped name) stays as the file lists
- * it, and `kept` says which: the scan reads it from the base branch through `--rules-ref`.
+ * its package.json names, keeping each entry's `folders` and `config`. A pack listed by id with no version on the tag
+ * is left out, and `skipped` says which. A `path` pack is never left out: one the repository keeps for itself (no
+ * package.json, `"private": true`, or an unscoped name) stays as the file lists it, and `kept` says which; so does one
+ * npm has no version of on the tag, and `untagged` says which. The scan reads those from the base branch through
+ * `--rules-ref`.
  */
-export function packsAtTag(baseDir: string, tag: string, tagVersion: TagVersion): { file: string; skipped: string[]; kept: string[] } {
+export function packsAtTag(baseDir: string, tag: string, tagVersion: TagVersion): { file: string; skipped: string[]; kept: string[]; untagged: string[] } {
   const listed = readPacksFile(baseDir);
   if (listed === undefined) throw new Error("rerail_pack_tag needs .rerail/packs.json on the base branch");
   const skipped: string[] = [];
   const kept: string[] = [];
+  const untagged: string[] = [];
   const packs = listed.packs.flatMap((entry: unknown) => {
     if (entry === null || typeof entry !== "object") throw new Error(".rerail/packs.json on the base branch lists a pack that is not an object");
     const { path, id, version: _pinned, ...rest } = entry as Record<string, unknown>;
@@ -233,14 +235,18 @@ export function packsAtTag(baseDir: string, tag: string, tagVersion: TagVersion)
       throw new Error(".rerail/packs.json on the base branch lists a pack with neither id nor path");
     }
     const version = tagVersion(name, tag) ?? (tag === "canary" ? tagVersion(name, PACK_FALLBACK_TAG) : undefined);
+    if (version === undefined && typeof path === "string") {
+      untagged.push(`${path} (${name})`);
+      return [entry];
+    }
     if (version === undefined) {
-      skipped.push(`${typeof path === "string" ? `${path} (${name})` : name}`);
+      skipped.push(name);
       return [];
     }
     if (!EXACT_VERSION.test(version)) throw new Error(`npm says ${name}@${tag} is ${JSON.stringify(version)}, which is not an exact version`);
     return [{ id: typeof path === "string" ? name : id, version, ...rest }];
   });
-  return { file: `${JSON.stringify({ ...listed.doc, packs }, null, 2)}\n`, skipped, kept };
+  return { file: `${JSON.stringify({ ...listed.doc, packs }, null, 2)}\n`, skipped, kept, untagged };
 }
 
 /**
@@ -370,10 +376,8 @@ function approvePacks(e: Env, approve: Approve): string[] {
   }
   if (readsPacksFile(e.home)) {
     console.log("Rerail module: the base branch's .rerail/packs.json decides the packs");
-    // At a tag the file keeps only the repository's own path packs as path packs (packsAtTag); the published ones
-    // need no approval.
-    const local = e.packTag ? listed.filter((rel) => publishedAs(packDirUnder(e.baseCheckout, rel)) === undefined) : listed;
-    approveListedPacks(e.baseCheckout, local, approve);
+    // At a tag a path pack can still run from the base branch (packsAtTag), so each is approved as without one.
+    approveListedPacks(e.baseCheckout, listed, approve);
     return [];
   }
   console.log("::notice::Rerail module: the base branch has .rerail/packs.json, but this Rerail doesn't read it (that needs a release with neralabs/rerail#736), so only .rerail/rules/ runs; name packs in rerail_packs or rerail_repo_packs to run them");
@@ -403,9 +407,10 @@ export function approveFromBase(e: Env): string[] {
  */
 function rulesRef(e: Env, packArgs: readonly string[], tagVersion: TagVersion): string {
   if (!e.packTag || packArgs.length > 0 || listedRepoPacks(e.baseCheckout) === undefined) return e.baseSha;
-  const { file, skipped, kept } = packsAtTag(e.baseCheckout, e.packTag, tagVersion);
+  const { file, skipped, kept, untagged } = packsAtTag(e.baseCheckout, e.packTag, tagVersion);
   for (const pack of skipped) console.log(`::notice::Rerail module: ${pack}: no version on npm's ${e.packTag} tag that the check can run, so it runs without it`);
   for (const pack of kept) console.log(`Rerail module: ${pack} is the repository's own pack, so it runs from the base branch`);
+  for (const pack of untagged) console.log(`::notice::Rerail module: ${pack}: no version on npm's ${e.packTag} tag, so it runs from the base branch`);
   console.log(`Rerail module: the base branch's .rerail/packs.json at npm's ${e.packTag} tag:\n${file}`);
   return rulesRefWithPacksFile(e.checkout, e.home, e.baseSha, file);
 }
