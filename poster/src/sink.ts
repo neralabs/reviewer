@@ -3,6 +3,7 @@
 // the send job, which holds only the sink's URL and token.
 
 import { createHash } from "node:crypto";
+import { redactSecrets } from "./text.ts";
 
 
 /** RFC 4122 name-based UUID, version 5 (SHA-1), in the URL namespace. */
@@ -33,6 +34,11 @@ export interface SinkRecord {
   [field: string]: unknown;
 }
 
+/** Maximum length for sink protocol header string fields (`machineLabel`, `rerailVersion`). */
+const MAX_HEADER_STRING = 256;
+const MAX_ERROR_BODY = 4096;
+const MAX_ERROR_DETAIL = 200;
+
 /**
  * One NDJSON batch: the header, then the records. The machine is the calling repository's GitHub Actions (one
  * sink token per caller repository); the batch id is stable per run, attempt and send, so a retry is stored once.
@@ -40,7 +46,8 @@ export interface SinkRecord {
 export function buildBatch(records: readonly SinkRecord[], ctx: BatchContext): { batchId: string; body: string } {
   const machine = `github-actions:${ctx.repository}`;
   const batchId = uuidV5(`${machine}:${ctx.runId}:${ctx.runAttempt}:${ctx.kind}`);
-  const header = { type: "batch", protocol: 1, batchId, machineId: uuidV5(machine), machineLabel: machine, rerailVersion: ctx.toolVersion, sentAt: ctx.now };
+  const rerailVersion = (ctx.toolVersion.trim() || "unknown").slice(0, MAX_HEADER_STRING);
+  const header = { type: "batch", protocol: 1, batchId, machineId: uuidV5(machine), machineLabel: machine, rerailVersion, sentAt: ctx.now };
   return { batchId, body: [header, ...records].map((r) => `${JSON.stringify(r)}\n`).join("") };
 }
 
@@ -64,11 +71,62 @@ function finalReason(status: number): string | undefined {
   return status >= 400 && status < 500 && status !== 429 ? `the remote rejected the batch (${status})` : undefined;
 }
 
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function redactToken(text: string, token: string): string {
+  if (!token) return text;
+  if (token.length >= 6) return text.replaceAll(token, "[redacted]");
+  return text.replace(new RegExp(`(?<![A-Za-z0-9_-])${escapeRegExp(token)}(?![A-Za-z0-9_-])`, "g"), "[redacted]");
+}
+
+function sanitizeErrorDetail(raw: string, endpoint: string, token: string): string | undefined {
+  let clean = redactSecrets(raw)
+    .replace(/Bearer\s+\S+/gi, "Bearer [redacted]")
+    .replace(/https?:\/\/\S+/gi, "[redacted]");
+  clean = redactToken(clean, token);
+  const { host, hostname } = new URL(endpoint);
+  for (const part of new Set([host, hostname].filter(Boolean))) {
+    clean = clean.replace(new RegExp(escapeRegExp(part), "gi"), "[redacted]");
+  }
+  clean = clean
+    .replace(/\u001b\[[0-9;]*[A-Za-z]/g, "")
+    .replace(/[\u0000-\u001f\u007f]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!clean) return undefined;
+  return clean.length > MAX_ERROR_DETAIL ? `${clean.slice(0, MAX_ERROR_DETAIL - 1)}…` : clean;
+}
+
+function extractErrorText(raw: string, contentType: string): string | undefined {
+  if (raw.startsWith("{") || raw.startsWith("[")) {
+    try {
+      const parsed = JSON.parse(raw) as { error?: unknown; message?: unknown };
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return undefined;
+      return typeof parsed.error === "string" ? parsed.error : typeof parsed.message === "string" ? parsed.message : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+  return !/^\s*</.test(raw) && !contentType.toLowerCase().includes("html") ? raw : undefined;
+}
+
+async function readErrorDetail(res: Response, endpoint: string, token: string): Promise<string | undefined> {
+  const raw = (await res.text().catch(() => "")).slice(0, MAX_ERROR_BODY).trim();
+  if (!raw) return undefined;
+  const detail = extractErrorText(raw, res.headers.get("content-type") ?? "");
+  return detail ? sanitizeErrorDetail(detail, endpoint, token) : undefined;
+}
+
 /** What a response means: done, retry, or a final error. */
-async function judge(res: Response, batchId: string): Promise<Attempt> {
+async function judge(res: Response, batchId: string, endpoint: string, token: string): Promise<Attempt> {
   if (res.status !== 200) {
     const reason = finalReason(res.status);
-    if (reason) throw new FinalError(reason);
+    if (reason) {
+      const detail = await readErrorDetail(res, endpoint, token);
+      throw new FinalError(detail ? `${reason}: ${detail}` : reason);
+    }
     return { done: false, why: `HTTP ${res.status}` };
   }
   const ack = (await res.json().catch(() => ({}))) as { accepted?: string };
@@ -84,7 +142,7 @@ async function attempt(endpoint: string, token: string, batch: { batchId: string
       body: batch.body,
       signal: AbortSignal.timeout(timeoutMs),
     });
-    return await judge(res, batch.batchId);
+    return await judge(res, batch.batchId, endpoint, token);
   } catch (err) {
     if (err instanceof FinalError) throw err;
     return { done: false, why: (err as Error).name === "TimeoutError" ? "timed out" : (err as Error).message };

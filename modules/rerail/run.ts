@@ -495,6 +495,14 @@ export function toResult(scan: ScanResult, mode: Env["mode"], existing: Readonly
   };
 }
 
+class ScanFailure extends Error {
+  readonly toolVersion: string;
+  constructor(message: string, toolVersion: string) {
+    super(message);
+    this.toolVersion = toolVersion;
+  }
+}
+
 /** Scans, writes raw/, sink.json and results.json. Throws on a failure, which main() records. */
 export function scan(e: Env, tagVersion: TagVersion = (name, tag) => npmTagVersion(name, tag, e.home)): void {
   mkdirSync(join(e.out, "raw"), { recursive: true });
@@ -502,11 +510,17 @@ export function scan(e: Env, tagVersion: TagVersion = (name, tag) => npmTagVersi
   const rulesArgs = ["--rules-ref", rulesRef(e, packArgs, tagVersion), ...packArgs];
   const scope = e.mode === "diff" ? ["--scope", "git-diff", "--base", e.mergeBase] : ["--scope", "repository"];
   const head = runScan(e.checkout, [...scope, ...rulesArgs]);
+  const version = typeof head.tool?.version === "string" ? head.tool.version : "";
   writeFileSync(join(e.out, "raw", "scan.json"), `${JSON.stringify(head, null, 2)}\n`);
   // The results sink stores the scan as Rerail produced it.
   writeFileSync(join(e.out, "sink.json"), `${JSON.stringify([{ ...head, type: "scan", id: head.scanId }])}\n`);
-  if (head.status !== "completed") throw new Error(head.failures.map((f) => f.message).join("; ") || "the scan failed");
-  const base = e.mode === "diff" ? scanMergeBase(e, head, rulesArgs) : undefined;
+  if (head.status !== "completed") throw new ScanFailure(head.failures.map((f) => f.message).join("; ") || "the scan failed", version);
+  let base: ScanResult | undefined;
+  try {
+    base = e.mode === "diff" ? scanMergeBase(e, head, rulesArgs) : undefined;
+  } catch (err) {
+    throw new ScanFailure(err instanceof Error ? err.message : String(err), version);
+  }
   const existing = new Set(base?.violations.map((v) => v.fingerprint));
   const baseline = e.mode === "diff" ? baselineOf(base) : undefined;
   writeFileSync(join(e.out, "results.json"), `${JSON.stringify(toResult(head, e.mode, existing, baseline), null, 2)}\n`);
@@ -518,7 +532,8 @@ function main(): void {
     scan(envFrom(process.env));
   } catch (err) {
     const mode = process.env.MODULE_MODE === "repository" ? "repository" : "diff";
-    const result = { schema: "reviewer.module-results/1", module: "rerail", version: "", mode, status: "failed", error: (err as Error).message.slice(0, 500), checks: [], findings: [] };
+    const version = err instanceof ScanFailure ? err.toolVersion : "";
+    const result = { schema: "reviewer.module-results/1", module: "rerail", version, mode, status: "failed", error: (err as Error).message.slice(0, 500), checks: [], findings: [] };
     writeFileSync(join(out, "results.json"), `${JSON.stringify(result, null, 2)}\n`);
     console.log(`::warning::Rerail module: ${result.error}`);
   }

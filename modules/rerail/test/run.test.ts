@@ -493,11 +493,63 @@ test("run.ts records a failure in results.json and exits 0, so the review goes o
       },
     });
     assert.equal(run.status, 0, run.stderr);
-    const result = JSON.parse(readFileSync(join(env.out, "results.json"), "utf8")) as { status: string; error: string; module: string };
+    const result = JSON.parse(readFileSync(join(env.out, "results.json"), "utf8")) as { status: string; error: string; module: string; version: string };
     assert.equal(result.module, "rerail");
     assert.equal(result.status, "failed");
+    assert.equal(result.version, "");
     assert.match(result.error, /failed \(exit 2\): engine missing/);
   } finally {
     rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("run.ts preserves head.tool.version in results.json when a failure happens after the head scan", () => {
+  const script = `
+const fs = require("node:fs");
+const args = process.argv.slice(2);
+if (args[0] !== "scan") process.exit(0);
+const head = JSON.parse(fs.readFileSync(${JSON.stringify(FIXTURE)}, "utf8"));
+const scope = args[args.indexOf("--scope") + 1];
+if (scope === "git-diff") {
+  const status = process.env.FAKE_HEAD_FAILED ? "failed" : "completed";
+  const failures = process.env.FAKE_HEAD_FAILED ? [{ message: "head budget exceeded" }] : [];
+  process.stdout.write(JSON.stringify({ ...head, status, failures }));
+  process.exit(process.env.FAKE_HEAD_FAILED ? 1 : 0);
+}
+process.stderr.write("merge-base timed out");
+process.exit(2);
+`;
+  for (const [extraEnv, expectedError] of [
+    [{ FAKE_HEAD_FAILED: "1" }, /head budget exceeded/],
+    [{}, /merge-base timed out/],
+  ] as const) {
+    const { root, env, bin, log } = workspace({ script });
+    try {
+      const run = spawnSync("node", [RUN], {
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          ...extraEnv,
+          RERAIL_BIN: bin,
+          FAKE_LOG: log,
+          MODULE_MODE: "diff",
+          MODULE_CHECKOUT: env.checkout,
+          MODULE_BASE_CHECKOUT: env.baseCheckout,
+          MODULE_BASE_SHA: env.baseSha,
+          MODULE_MERGE_BASE: env.mergeBase,
+          MODULE_HOME: env.home,
+          MODULE_OUT: env.out,
+        },
+      });
+      assert.equal(run.status, 0, run.stderr);
+      const result = JSON.parse(readFileSync(join(env.out, "results.json"), "utf8")) as { status: string; error: string; version: string };
+      assert.equal(result.status, "failed");
+      assert.equal(result.version, "0.2.0");
+      assert.match(result.error, expectedError);
+      const sink = JSON.parse(readFileSync(join(env.out, "sink.json"), "utf8")) as { tool: { version: string } }[];
+      assert.equal(sink[0]!.tool.version, "0.2.0");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   }
 });

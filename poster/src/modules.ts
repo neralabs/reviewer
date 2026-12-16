@@ -65,8 +65,8 @@ export function isModuleId(id: string): boolean {
 }
 
 /** A failed result for a module that couldn't run or returned something unusable. */
-export function failedResult(module: string, mode: ModuleMode, error: string): ModuleResult {
-  return { schema: MODULE_RESULTS_SCHEMA, module, version: "", mode, status: "failed", error: error.slice(0, 500), checks: [], findings: [] };
+export function failedResult(module: string, mode: ModuleMode, error: string, version = ""): ModuleResult {
+  return { schema: MODULE_RESULTS_SCHEMA, module, version, mode, status: "failed", error: error.slice(0, 500), checks: [], findings: [] };
 }
 
 function isPosition(p: unknown): p is Position {
@@ -127,6 +127,10 @@ function parseJson(text: string): ModuleResult | undefined {
   }
 }
 
+function failedVersion(r: ModuleResult, module: string, mode: ModuleMode): string {
+  return r.schema === MODULE_RESULTS_SCHEMA && r.module === module && r.mode === mode && r.status === "failed" && typeof r.version === "string" ? r.version : "";
+}
+
 /**
  * A module's results.json, checked against the contract. Anything off makes the whole result failed: a module
  * that half-works shouldn't half-steer a review.
@@ -135,7 +139,7 @@ export function parseModuleResult(text: string, module: string, mode: ModuleMode
   const r = parseJson(text);
   if (!r) return failedResult(module, mode, "results.json is not JSON");
   const problem = headerProblem(r, module, mode);
-  if (problem) return failedResult(module, mode, problem);
+  if (problem) return failedResult(module, mode, problem, failedVersion(r, module, mode));
   const checks = new Set(r.checks.map((c) => c.id));
   const bad = r.findings.map((f, i) => [i, findingProblem(f, module, checks)] as const).find(([, why]) => why);
   if (bad) return failedResult(module, mode, `finding ${bad[0]} ${bad[1]}`);
