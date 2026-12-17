@@ -68,6 +68,18 @@ test("the bootstrap installs what the base branch's file resolves to, the binary
   assert.match(out, /channel canary, core 0\.3\.3-canary\.4 \(range \^0\.3\.3-0\), packs @neralabs\/rerail-pack-react@0\.3\.3-canary\.2 \(canary\), @neralabs\/rerail-pack-python@0\.3\.0/);
 });
 
+test("rerail_channel is the installer's default channel, and only latest, next or canary is taken", () => {
+  const { status, out, calls, home } = run({ FAKE_REPORT: report(), RERAIL_CHANNEL: "next" });
+  assert.equal(status, 0, out);
+  assert.equal(calls[0], `npx --yes @neralabs/rerail@canary config install --repo /base --prefix ${home}/rerail-install --default-channel next --json`);
+  for (const channel of ["0.3.3", "beta", "--ignore-scripts=false", "next canary"]) {
+    const refused = run({ FAKE_REPORT: report(), RERAIL_CHANNEL: channel });
+    assert.equal(refused.status, 1, channel);
+    assert.match(refused.out, /rerail_channel must be latest, next or canary/);
+    assert.deepEqual(refused.calls, [], channel);
+  }
+});
+
 test("an install that failed, or a report without a binary, installs nothing and names the installer's problems", () => {
   const problem = { file: ".rerail/rerail.json", message: 'core must exclude releases before 0.3.3: write "^0.3.3-0"' };
   for (const [env, message] of [

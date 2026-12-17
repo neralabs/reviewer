@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Rerail module (docs/modules.md): installs Rerail, then scans and writes $MODULE_OUT/results.json (run.ts).
-# Module inputs: RERAIL_PACKS, RERAIL_REPO_PACKS. The base branch's .rerail/rerail.json decides which Rerail runs
-# (install.sh). Everything Rerail keeps lives in $MODULE_HOME.
+# Module inputs: RERAIL_CHANNEL, RERAIL_PACKS, RERAIL_REPO_PACKS. The base branch's .rerail/rerail.json decides which
+# Rerail runs (install.sh), on RERAIL_CHANNEL when it names no channel; the scans read RERAIL_CHANNEL the same way.
+# Everything Rerail keeps lives in $MODULE_HOME.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 export RERAIL_HOME="$MODULE_HOME/rerail-home"

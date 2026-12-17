@@ -28,7 +28,8 @@ jobs:
       #   not-more  the files the change touches have no more than on the merge base
       #   zero      the files the change touches have none
       rule: no-new
-      # Which Rerail runs, and on which channel: the base branch's .rerail/rerail.json (docs/rerail.md).
+      # Which Rerail runs: the base branch's .rerail/rerail.json (docs/rerail.md).
+      # rerail_channel: "" # latest, next or canary, for a .rerail/rerail.json that names no channel; empty, latest
       # rerail_packs: "" # pack ids; empty, the configuration's packs run; set, they replace them (docs/rerail.md)
       # rerail_repo_packs: "" # packs in this repo, paths from its root (from the base branch only); likewise
     # Name each secret instead of `secrets: inherit`, which would hand the workflow every secret this repo can see.

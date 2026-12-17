@@ -12,6 +12,8 @@ and for nothing else.
 ```yaml
     with:
       modules: rerail
+      # Optional: the channel for a .rerail/rerail.json that names none (see Which Rerail runs):
+      # rerail_channel: canary
       # Left empty, the base branch's configuration decides; set, they replace its packs (see Which packs run):
       # rerail_packs: "" # Rerail's own packs by id, e.g. "typescript complexity"
       # rerail_repo_packs: "" # packs in this repository, paths from its root, e.g. packs/team
@@ -19,10 +21,15 @@ and for nothing else.
 
 ## Which Rerail runs
 
-The base branch's `.rerail/rerail.json` decides, and nothing in the caller does: its `core` range, its `channel`
-(`latest`, `next` or `canary`; `latest` when it names none) and its `packs`
-([Rerail's format](https://github.com/neralabs/rerail/blob/main/docs/repository-packs.md)). Switching a repository
-between channels is a one-line change to that file.
+The base branch's `.rerail/rerail.json` decides: its `core` range, its `channel` (`latest`, `next` or `canary`) and its
+`packs` ([Rerail's format](https://github.com/neralabs/rerail/blob/main/docs/repository-packs.md)). Switching a
+repository between channels is a one-line change to that file. The channel comes from the first of:
+
+1. the file's own `channel`;
+2. the caller's `rerail_channel`, for a file that names none or a repository without one;
+3. `latest`.
+
+No input picks a package or a version: an exact Rerail would bypass the file.
 
 ```json
 { "core": "^0.3.3-0", "channel": "canary", "packs": [{ "id": "typescript" }, { "id": "python", "version": "0.3.0" }] }
@@ -31,7 +38,8 @@ between channels is a one-line change to that file.
 The module installs it with Rerail's own installer ([modules/rerail/install.sh](../modules/rerail/install.sh)):
 
 ```sh
-npx --yes @neralabs/rerail@canary config install --repo <base checkout> --prefix <module home>/rerail-install --json
+npx --yes @neralabs/rerail@canary config install --repo <base checkout> --prefix <module home>/rerail-install \
+  [--default-channel <rerail_channel>] --json
 ```
 
 - The installer resolves the channel to exact versions, as every other Rerail consumer does: the core at the
@@ -41,8 +49,10 @@ npx --yes @neralabs/rerail@canary config install --repo <base checkout> --prefix
   and each pack. The scans run the installed core.
 - A file the installer refuses, a range with no release in it, or npm out of reach fails the module, with the
   installer's problems, and the review goes on without it.
-- Without `.rerail/rerail.json`, the channel is `latest` and its version runs, with the packs `.rerail/packs.json`
-  lists, if any.
+- Without `.rerail/rerail.json`, the channel's version runs (`rerail_channel`, else `latest`), with the packs
+  `.rerail/packs.json` lists, if any.
+- The scans get `rerail_channel` too (`RERAIL_CHANNEL`), so a pack that follows the channel runs at the version the
+  install resolved.
 
 The bootstrap, the `@neralabs/rerail` that runs the installer, only reads the file and installs; it never scans. It is
 taken at npm's `canary` tag until a release with `rerail config install` reaches `latest`, and at `latest` from then

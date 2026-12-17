@@ -106,6 +106,11 @@ on:
         required: false
         type: string
         default: "3"
+      rerail_channel:
+        description: Rerail module. The channel (`latest`, `next` or `canary`) the base branch's `.rerail/rerail.json` resolves on when it names none, or when there is no such file. The file's own `channel` always wins; empty, `latest` (docs/rerail.md).
+        required: false
+        type: string
+        default: ""
       rerail_packs:
         description: Rerail module. Rule packs to check with besides `.rerail/rules/`, space-separated pack ids. While this and rerail_repo_packs are both empty, the packs the base branch's `.rerail/rerail.json` declares run; set, they replace those packs (an experimental pack scan; docs/rerail.md).
         required: false
@@ -263,6 +268,7 @@ jobs:
         id: modules
         env:
           REVIEWER_MODULES: ${{ inputs.modules }}
+          RERAIL_CHANNEL: ${{ inputs.rerail_channel }}
           RERAIL_PACKS: ${{ inputs.rerail_packs }}
           RERAIL_REPO_PACKS: ${{ inputs.rerail_repo_packs }}
         run: node reviewer/poster/src/cli.ts modules
