@@ -81,13 +81,11 @@ caller, which could choose its own rule.
 | `reviewer_ref` | no | `main` | Ref of `neralabs/reviewer` to load the poster and the modules from. Keep it equal to the `@ref` in `uses:`. |
 | `modules` | yes | | Module ids, space-separated. Each gets its own check, named `<id> (<base branch>)`. |
 | `rule` | no | `no-new` | `no-new`, `not-more` or `zero` (above). |
-| `rerail_package`, `rerail_packs`, `rerail_repo_packs`, `rerail_pack_tag` | no | `""` | The Rerail module's inputs, as in [rerail.md](rerail.md). |
+| `rerail_packs`, `rerail_repo_packs` | no | `""` | The Rerail module's inputs, as in [rerail.md](rerail.md). Which Rerail runs is the base branch's `.rerail/rerail.json`'s to say. |
 
 | Secret | Required | What it is |
 | --- | --- | --- |
 | `REVIEWER_APP_PRIVATE_KEY` | yes | The app's private key. |
-| `RERAIL_PACKAGE_URL` | no | Where to install Rerail from, when it must not appear in a public file. |
-| `RESULTS_SINK_URL`, `RESULTS_SINK_TOKEN` | no | Only for `rerail_package: remote:<version>`, to download Rerail. The check workflow sends nothing to the sink. |
 
 ## How it works
 

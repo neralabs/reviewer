@@ -56,7 +56,7 @@ built-ins: `modules/package.json` declares no dependencies.
 
 | Boundary | Where | Holds today |
 | --- | --- | --- |
-| Only the `GitHub` class talks to the GitHub API: no octokit, no `gh`, no `curl` to the API. | `poster/src/github.ts`, on `fetch` | Yes. The only other network calls are the results sink (`poster/src/sink.ts`, `modules/rerail/install.sh`) and package installs. |
+| Only the `GitHub` class talks to the GitHub API: no octokit, no `gh`, no `curl` to the API. | `poster/src/github.ts`, on `fetch` | Yes. The only other network calls are the results sink (`poster/src/sink.ts`) and package installs (`modules/rerail/install.sh`). |
 | Only `post`, `respond` and `check` write to GitHub (REST writes, GraphQL mutations), with the app token `APP_TOKEN`; every other command reads with the read-only `GITHUB_TOKEN`. | `poster/src/post.ts`, `poster/src/respond.ts`, `poster/src/check.ts`; `APP_TOKEN` is set in `review.yml` for the `post`, `respond` and `report-failure` jobs, and in `check.yml` for the `check` job, where it can write checks only | Yes. |
 | The job that reads untrusted pull request content holds no credential that can write. The model process holds no GitHub token, only the chosen provider's key. | `review.yml` (`review`, `rules-pass`, `modules`), `check.yml` (`scan`); `scripts/run-claude.sh` unsets the other provider's key | Yes. |
 | The model reads pull request content with read-only tools: no shell, no edits, no web, no MCP, nothing allowed without pre-approval. Subagents get `Read`, `Grep`, `Glob`. | `scripts/run-claude.sh` (`--restricted`, `--permission-mode dontAsk`, `--allowedTools`), the `ALLOWED_TOOLS` override in `review.yml`, `SUBAGENT_TOOLS` in `poster/src/agents.ts` | Yes. |

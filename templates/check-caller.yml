@@ -28,10 +28,9 @@ jobs:
       #   not-more  the files the change touches have no more than on the merge base
       #   zero      the files the change touches have none
       rule: no-new
-      # rerail_package: "@neralabs/rerail@<version>" # optional; left out, the Rerail release the reviewer pins
-      # rerail_packs: "" # pack ids; empty, .rerail/packs.json decides; set, they replace its packs (docs/rerail.md)
-      # rerail_repo_packs: "" # packs in this repo, paths from its root (approved from the base branch only); likewise
-      # rerail_pack_tag: "" # npm dist-tag, e.g. next: every pack at the version it points at (docs/rerail.md)
+      # Which Rerail runs, and on which channel: the base branch's .rerail/rerail.json (docs/rerail.md).
+      # rerail_packs: "" # pack ids; empty, the configuration's packs run; set, they replace them (docs/rerail.md)
+      # rerail_repo_packs: "" # packs in this repo, paths from its root (from the base branch only); likewise
     # Name each secret instead of `secrets: inherit`, which would hand the workflow every secret this repo can see.
     # Dependabot's PRs get only Dependabot secrets: store the app key there too.
     secrets:

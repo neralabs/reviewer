@@ -4,7 +4,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, 
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { baselineOf, envFrom, packDirUnder, packsAtTag, parseScan, scan, toResult, type Env, type TagVersion } from "../run.ts";
+import { baselineOf, packDirUnder, parseScan, scan, toResult, type Env } from "../run.ts";
 
 const FIXTURE = new URL("./fixtures/rerail-scan.json", import.meta.url).pathname;
 const REAL = new URL("./fixtures/c3-scan-rerail.json", import.meta.url).pathname;
@@ -75,44 +75,24 @@ test("a repository pack path resolves only inside the base checkout", () => {
 
 /**
  * Logs every call; prints the fixture for a git-diff scan (with FAKE_HEAD_CLEAN, the fixture with no violations) and
- * one of its violations for the other scans. With FAKE_READS_PACKS_FILE it reports the packs it ran, as a Rerail that
- * reads `.rerail/packs.json` does (#736); with FAKE_REFUSES_PACK_WITH_FILE it also refuses --pack where the scanned
- * tree has that file, as one before #829 does. With FAKE_APPROVE_ERROR it fails `rules approve` with that message, as
- * Rerail 0.2.3, which has no approval (neralabs/rerail#1298), does with NO_APPROVAL's.
+ * one of its violations for the other scans.
  */
 const FAKE_RERAIL = `
 const fs = require("node:fs");
 const args = process.argv.slice(2);
 fs.appendFileSync(process.env.FAKE_LOG, JSON.stringify({ cwd: process.cwd(), args, headless: process.env.RERAIL_EXPERIMENTAL_HEADLESS_SCAN ?? null }) + "\\n");
-if (args[0] === "rules" && args[1] === "approve" && process.env.FAKE_APPROVE_ERROR) {
-  process.stderr.write(process.env.FAKE_APPROVE_ERROR);
-  process.exit(1);
-}
 if (args[0] !== "scan") process.exit(0);
-if (process.env.FAKE_REFUSES_PACK_WITH_FILE && args.includes("--pack") && fs.existsSync(".rerail/packs.json")) {
-  process.stderr.write("--pack: this repository lists its packs in .rerail/packs.json; add them there instead");
-  process.exit(1);
-}
 const head = JSON.parse(fs.readFileSync(${JSON.stringify(FIXTURE)}, "utf8"));
 const scope = args[args.indexOf("--scope") + 1];
-const packs = process.env.FAKE_READS_PACKS_FILE ? { packs: [] } : {};
 const found = scope !== "git-diff" ? [head.violations[1]] : process.env.FAKE_HEAD_CLEAN ? [] : head.violations;
-process.stdout.write(JSON.stringify({ ...head, ...(scope === "git-diff" ? {} : { scope }), violations: found, ...packs }));
+process.stdout.write(JSON.stringify({ ...head, ...(scope === "git-diff" ? {} : { scope }), violations: found }));
 `;
-
-/** A Rerail that reads `.rerail/packs.json` and takes --pack beside it (#829), and one that refuses it (#736 only). */
-const READS_FILE = { FAKE_READS_PACKS_FILE: "1" };
-const REFUSES_PACK = { FAKE_READS_PACKS_FILE: "1", FAKE_REFUSES_PACK_WITH_FILE: "1" };
-/** What Rerail 0.2.3 answers `rules approve` with: approval is gone (neralabs/rerail#1298). */
-const NO_APPROVAL = { FAKE_APPROVE_ERROR: "rerail: Unknown rules action: approve\n\nUsage:\n  rerail setup" };
 
 /**
  * A repository whose main has a pack and a rule, and a PR that renames the pack and adds its own pack and rule, laid
- * out as the modules job lays it out: checkout (the PR head), base-tip (a worktree at main), out/ and home/. With
- * `packsFile`, main has it as `.rerail/packs.json`, and the PR lists its own pack there too. With `teamPackage`, main's
- * packs/team has that package.json.
+ * out as the modules job lays it out: checkout (the PR head), base-tip (a worktree at main), out/ and home/.
  */
-function workspace({ script = FAKE_RERAIL, packsFile, teamPackage }: { script?: string; packsFile?: { packs: object[] }; teamPackage?: object } = {}) {
+function workspace({ script = FAKE_RERAIL }: { script?: string } = {}) {
   const root = mkdtempSync(join(tmpdir(), "rerail-module-"));
   const checkout = join(root, "pr");
   mkdirSync(checkout);
@@ -126,15 +106,12 @@ function workspace({ script = FAKE_RERAIL, packsFile, teamPackage }: { script?: 
   };
   const pack = (id: string) => ({ [`packs/${id}/pack.json`]: JSON.stringify({ id }), [`packs/${id}/package.json`]: JSON.stringify({ name: `@team/rerail-pack-${id}` }) });
   const rule = (id: string) => ({ [`.rerail/rules/${id}.json`]: JSON.stringify({ format: "rerail.policy/v1", id }) });
-  const listing = (packs: object[]) => ({ ".rerail/packs.json": JSON.stringify({ schema: "rerail.packs/1", packs }) });
   git("init", "-q", "-b", "main");
-  put({ "src/log.ts": "console.log(1)\n", ...pack("team"), ...rule("base-rule"), ...(packsFile ? listing(packsFile.packs) : {}) });
-  if (teamPackage) put({ "packs/team/package.json": JSON.stringify(teamPackage) });
+  put({ "src/log.ts": "console.log(1)\n", ...pack("team"), ...rule("base-rule") });
   git("add", "-A");
   git("commit", "-qm", "base");
   const base = git("rev-parse", "HEAD");
   put({ "src/db.ts": "sql\n", "packs/team/pack.json": JSON.stringify({ id: "pr-renamed" }), ...rule("pr-rule"), ...pack("pr-only") });
-  if (packsFile) put(listing([...packsFile.packs, { path: "packs/pr-only" }]));
   git("add", "-A");
   git("commit", "-qm", "pr");
   git("worktree", "add", "--quiet", "--detach", join(root, "base-tip"), base);
@@ -152,7 +129,6 @@ function workspace({ script = FAKE_RERAIL, packsFile, teamPackage }: { script?: 
     out: join(root, "out"),
     packs: ["typescript"],
     repoPacks: ["packs/team"],
-    packTag: "",
   };
   return { root, env, bin, log: join(root, "calls.jsonl") };
 }
@@ -168,24 +144,17 @@ function withFake<T>(bin: string, log: string, fn: () => T, fakeEnv: Record<stri
 
 const calls = (log: string) => readFileSync(log, "utf8").trim().split("\n").map((l) => JSON.parse(l) as { cwd: string; args: string[]; headless: string | null });
 
-test("diff mode: approval only from the base checkout, the PR scanned with the base's rules, the merge base for the files it touches", () => {
+test("diff mode: repository packs only from the base checkout, the PR scanned with the base's rules, the merge base for the files it touches", () => {
   const { root, env, bin, log } = workspace();
   try {
     withFake(bin, log, () => scan(env));
     const all = calls(log);
     const base = realpathSync(env.baseCheckout);
-    // The PR renamed the pack and added its own pack and rule: only the base branch's are approved.
-    assert.deepEqual(
-      all.filter((c) => c.args[0] !== "scan").map((c) => c.args),
-      [
-        ["packs", "add", join(base, "packs", "team")],
-        ["rules", "approve", "@team/rerail-pack-team", "--repo", env.baseCheckout],
-        ["rules", "approve", "base-rule", "--repo", env.baseCheckout],
-      ],
-    );
+    // The PR renamed the pack and added its own pack and rule: the pack is added from the base branch's checkout.
+    assert.deepEqual(all.filter((c) => c.args[0] !== "scan").map((c) => c.args), [["packs", "add", join(base, "packs", "team")]]);
     const [head, mergeBase] = all.filter((c) => c.args[0] === "scan");
     // A scan with no session needs Rerail's headless-scan experiment; nothing else runs with it.
-    assert.deepEqual(all.map((c) => [c.args[0], c.headless]), [["packs", null], ["rules", null], ["rules", null], ["scan", "1"], ["scan", "1"]]);
+    assert.deepEqual(all.map((c) => [c.args[0], c.headless]), [["packs", null], ["scan", "1"], ["scan", "1"]]);
     assert.deepEqual(head!.args, ["scan", "--scope", "git-diff", "--base", env.mergeBase, "--rules-ref", env.baseSha, "--pack", "typescript", "--pack", "team", "--json"]);
     assert.equal(realpathSync(head!.cwd), realpathSync(env.checkout));
     assert.deepEqual(mergeBase!.args.slice(0, 4), ["scan", "--scope", "repository", "--paths-from"]);
@@ -270,272 +239,19 @@ test("a pack only the PR has is not on the base branch: the module fails rather 
   }
 });
 
-/** Rerail's own pack from npm and a pack the repository keeps, as `.rerail/packs.json` lists them. */
-const LISTED = { packs: [{ id: "complexity", version: "0.1.8" }, { path: "packs/team" }] };
-
-test("with .rerail/packs.json and both inputs empty, the file decides: no --pack, the base's listed path packs approved", () => {
-  const { root, env, bin, log } = workspace({ packsFile: LISTED });
+test("with both inputs empty, the base branch's configuration decides: no --pack, nothing added", () => {
+  const { root, env, bin, log } = workspace();
   try {
-    withFake(bin, log, () => scan({ ...env, packs: [], repoPacks: [] }), READS_FILE);
+    withFake(bin, log, () => scan({ ...env, packs: [], repoPacks: [] }));
     const all = calls(log);
-    // Nothing is added. The PR's file also lists packs/pr-only; only the base's packs/team is approved, by the
-    // listing Rerail reads from --repo under the headless-scan experiment.
-    assert.deepEqual(
-      all.filter((c) => c.args[0] !== "scan").map((c) => [c.args, c.headless]),
-      [
-        [["rules", "approve", "@team/rerail-pack-team", "--repo", env.baseCheckout], "1"],
-        [["rules", "approve", "base-rule", "--repo", env.baseCheckout], null],
-      ],
-    );
-    // A probe of the installed Rerail, then the PR and the merge base, neither with --pack.
-    const [, head, mergeBase, ...rest] = all.filter((c) => c.args[0] === "scan");
-    assert.equal(rest.length, 0);
+    // Rerail reads the base's configuration from --rules-ref, so nothing is added here.
+    assert.deepEqual(all.map((c) => c.args[0]), ["scan", "scan"]);
+    const [head, mergeBase] = all;
     assert.deepEqual(head!.args, ["scan", "--scope", "git-diff", "--base", env.mergeBase, "--rules-ref", env.baseSha, "--json"]);
     assert.deepEqual(mergeBase!.args.slice(5), ["--rules-ref", env.baseSha, "--json"]);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
-});
-
-test("a path the base's .rerail/packs.json lists must be a pack on the base branch, inside it", () => {
-  for (const [path, message] of [
-    ["packs/pr-only", /pack path packs\/pr-only is not on the base branch/],
-    ["../outside", /without \.\./],
-  ] as const) {
-    const { root, env, bin, log } = workspace({ packsFile: { packs: [{ path }] } });
-    try {
-      assert.throws(() => withFake(bin, log, () => scan({ ...env, packs: [], repoPacks: [] }), READS_FILE), message, path);
-      assert.deepEqual(calls(log).map((c) => c.args[0]), ["scan"], "nothing approved, only the probe ran");
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
-  }
-});
-
-test("with .rerail/packs.json and an input set, the inputs replace the file's packs with --pack", () => {
-  const { root, env, bin, log } = workspace({ packsFile: LISTED });
-  try {
-    withFake(bin, log, () => scan(env), READS_FILE);
-    const all = calls(log);
-    // rerail_repo_packs is added and approved from the base checkout, as without the file; the file's path packs
-    // are not approved.
-    assert.deepEqual(
-      all.filter((c) => c.args[0] !== "scan").map((c) => c.args),
-      [
-        ["packs", "add", join(realpathSync(env.baseCheckout), "packs", "team")],
-        ["rules", "approve", "@team/rerail-pack-team", "--repo", env.baseCheckout],
-        ["rules", "approve", "base-rule", "--repo", env.baseCheckout],
-      ],
-    );
-    // The probe asks whether this Rerail takes --pack beside the file; then the PR and the merge base, both with it.
-    const scans = all.filter((c) => c.args[0] === "scan");
-    assert.equal(scans.length, 3);
-    const packArgs = ["--pack", "typescript", "--pack", "team"];
-    assert.deepEqual(scans[0]!.args.slice(-5, -1), packArgs);
-    assert.notEqual(realpathSync(scans[0]!.cwd), realpathSync(env.checkout));
-    assert.deepEqual(scans[1]!.args.slice(5), ["--rules-ref", env.baseSha, ...packArgs, "--json"]);
-    assert.deepEqual(scans[2]!.args.slice(5), ["--rules-ref", env.baseSha, ...packArgs, "--json"]);
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
-});
-
-test("with .rerail/packs.json and an input set, a Rerail that refuses --pack beside the file fails the module, naming the release", () => {
-  const { root, env, bin, log } = workspace({ packsFile: LISTED });
-  try {
-    assert.throws(() => withFake(bin, log, () => scan(env), REFUSES_PACK), /refuses --pack beside that file: that needs a Rerail release with neralabs\/rerail#829.*lists its packs in \.rerail\/packs\.json/);
-    // Only probes ran: the change was never scanned without the packs the inputs name.
-    const scans = calls(log).filter((c) => c.args[0] === "scan");
-    assert.ok(scans.every((c) => realpathSync(c.cwd) !== realpathSync(env.checkout)));
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
-});
-
-test("with .rerail/packs.json, an input set and a Rerail that doesn't read the file, --pack decides as before", () => {
-  const { root, env, bin, log } = workspace({ packsFile: LISTED });
-  try {
-    withFake(bin, log, () => scan(env));
-    const head = calls(log).filter((c) => c.args[0] === "scan")[1]!;
-    assert.deepEqual(head.args.slice(5), ["--rules-ref", env.baseSha, "--pack", "typescript", "--pack", "team", "--json"]);
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
-});
-
-test("a Rerail without approval is asked once and approves nothing more; the scans run with the base's rules", () => {
-  for (const { packsFile, fakeEnv, attempted } of [
-    // The file decides: the first listed pack's approval is refused, so neither .rerail/rules/ rule is asked for.
-    { packsFile: LISTED, fakeEnv: { ...READS_FILE, ...NO_APPROVAL }, attempted: [["rules", "approve", "@team/rerail-pack-team"]] },
-    // The inputs decide: the pack is still added, for --pack, but nothing after the refused approval is approved.
-    { packsFile: undefined, fakeEnv: NO_APPROVAL, attempted: [["packs", "add"], ["rules", "approve", "@team/rerail-pack-team"]] },
-  ]) {
-    const { root, env, bin, log } = workspace({ packsFile });
-    try {
-      withFake(bin, log, () => scan(packsFile ? { ...env, packs: [], repoPacks: [] } : env), fakeEnv);
-      const all = calls(log);
-      assert.deepEqual(all.filter((c) => c.args[0] !== "scan").map((c) => c.args.slice(0, c.args[0] === "packs" ? 2 : 3)), attempted);
-      const head = all.filter((c) => c.args[0] === "scan").find((c) => realpathSync(c.cwd) === realpathSync(env.checkout));
-      assert.ok(head?.args.includes("--rules-ref") && head.args.includes(env.baseSha));
-      const result = JSON.parse(readFileSync(join(env.out, "results.json"), "utf8")) as { status: string };
-      assert.equal(result.status, "completed");
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
-  }
-});
-
-test("any other refused approval still fails the module, with Rerail's message", () => {
-  const { root, env, bin, log } = workspace({ packsFile: LISTED });
-  try {
-    const refused = { ...READS_FILE, FAKE_APPROVE_ERROR: "rerail: @team/rerail-pack-team is no rule or pack waiting for approval here" };
-    assert.throws(() => withFake(bin, log, () => scan({ ...env, packs: [], repoPacks: [] }), refused), /rerail rules approve failed \(exit 1\): rerail: @team\/rerail-pack-team is no rule or pack waiting/);
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
-});
-
-/** What npm's `next` tag points at, for the packs the tests list; any other package or tag has no version there. */
-const NEXT: TagVersion = (name, tag) => (tag === "next" ? { "@neralabs/rerail-pack-complexity": "0.2.0", "@team/rerail-pack-team": "1.3.0" }[name] : undefined);
-
-test("at a tag, each listed pack runs at the tag's version, a path pack as its package; a pack the tag lacks is left out, a path pack kept", () => {
-  const { root, env } = workspace({
-    packsFile: {
-      packs: [
-        { id: "complexity", version: "0.1.8", config: { ceiling: 50 } },
-        { path: "packs/team", folders: ["src"] },
-        { id: "@acme/rerail-pack-sql", version: "1.2.0" },
-      ],
-    },
-  });
-  try {
-    const { file, skipped, untagged } = packsAtTag(env.baseCheckout, "next", NEXT);
-    assert.deepEqual(JSON.parse(file), {
-      schema: "rerail.packs/1",
-      packs: [
-        { id: "complexity", version: "0.2.0", config: { ceiling: 50 } },
-        { id: "@team/rerail-pack-team", version: "1.3.0", folders: ["src"] },
-      ],
-    });
-    assert.deepEqual([skipped, untagged], [["@acme/rerail-pack-sql"], []]);
-    // A path pack npm has nothing of on the tag stays as listed, to run from the base branch.
-    const beta = packsAtTag(env.baseCheckout, "beta", NEXT);
-    assert.deepEqual(JSON.parse(beta.file).packs, [{ path: "packs/team", folders: ["src"] }]);
-    assert.deepEqual([beta.skipped, beta.untagged], [["@neralabs/rerail-pack-complexity", "@acme/rerail-pack-sql"], ["packs/team (@team/rerail-pack-team)"]]);
-    // A version npm answers that isn't exact never reaches the file.
-    assert.throws(() => packsAtTag(env.baseCheckout, "next", () => "^1.0.0"), /is "\^1\.0\.0", which is not an exact version/);
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
-});
-
-/** npm as Rerail publishes: the engine on canary, packs on next only. */
-const CANARY_TAGS: Record<string, Record<string, string>> = {
-  next: { "@neralabs/rerail-pack-complexity": "0.3.0", "@team/rerail-pack-team": "1.3.0" },
-  canary: { "@neralabs/rerail-pack-typescript": "0.3.1-canary.2" },
-};
-const CANARY: TagVersion = (name, tag) => CANARY_TAGS[tag]?.[name];
-
-test("at canary, a pack with no version there takes next's; another tag has no such fallback", () => {
-  const { root, env } = workspace({ packsFile: { packs: [{ id: "complexity", version: "0.2.0" }, { id: "typescript", version: "0.2.2" }, { path: "packs/team" }] } });
-  try {
-    const { file, skipped, kept } = packsAtTag(env.baseCheckout, "canary", CANARY);
-    assert.deepEqual(JSON.parse(file).packs, [
-      { id: "complexity", version: "0.3.0" },
-      { id: "typescript", version: "0.3.1-canary.2" },
-      { id: "@team/rerail-pack-team", version: "1.3.0" },
-    ]);
-    assert.deepEqual([skipped, kept], [[], []]);
-    assert.deepEqual(packsAtTag(env.baseCheckout, "beta", (name, tag) => (tag === "next" ? "1.0.0" : undefined)).skipped, ["@neralabs/rerail-pack-complexity", "@neralabs/rerail-pack-typescript"]);
-    // A public scoped path pack npm has on neither tag is kept, to run from the base branch.
-    const neither = packsAtTag(env.baseCheckout, "canary", () => undefined);
-    assert.deepEqual(JSON.parse(neither.file).packs, [{ path: "packs/team" }]);
-    assert.deepEqual(neither.untagged, ["packs/team (@team/rerail-pack-team)"]);
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
-});
-
-test("at a tag, a path pack the repository keeps for itself stays as listed: private, no package.json, or unscoped", () => {
-  const { root, env } = workspace({ packsFile: { packs: [{ id: "complexity", version: "0.2.0" }, { path: "packs/team", folders: ["src"] }] } });
-  const manifest = join(env.baseCheckout, "packs", "team", "package.json");
-  try {
-    for (const [why, write] of [
-      ["private", () => writeFileSync(manifest, JSON.stringify({ name: "@team/rerail-pack-team", private: true }))],
-      ["no package.json", () => rmSync(manifest)],
-      ["unscoped", () => writeFileSync(manifest, JSON.stringify({ name: "rerail-pack-team" }))],
-    ] as const) {
-      write();
-      // npm "has" every package, so only the pack's own package.json keeps it from being swapped for one.
-      const { file, skipped, kept } = packsAtTag(env.baseCheckout, "canary", () => "9.9.9");
-      assert.deepEqual(JSON.parse(file).packs, [{ id: "complexity", version: "9.9.9" }, { path: "packs/team", folders: ["src"] }], why);
-      assert.deepEqual([skipped, kept], [[], ["packs/team"]], why);
-    }
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
-});
-
-test("at canary, the scan keeps the base's path pack npm lacks, approves it, and runs the published packs at next's version", () => {
-  // The base branch's packs/team is public, but npm has no version of it on either tag.
-  const teamPackage = { name: "@team/rerail-pack-unpublished" };
-  const { root, env, bin, log } = workspace({ packsFile: { packs: [{ id: "complexity", version: "0.2.0" }, { path: "packs/team" }] }, teamPackage });
-  try {
-    withFake(bin, log, () => scan({ ...env, packs: [], repoPacks: [], packTag: "canary" }, CANARY), READS_FILE);
-    const all = calls(log);
-    // On a Rerail that approves rules, the kept pack is approved from the base checkout, as without a tag.
-    assert.deepEqual(
-      all.filter((c) => c.args[0] !== "scan").map((c) => c.args),
-      [
-        ["rules", "approve", "@team/rerail-pack-unpublished", "--repo", env.baseCheckout],
-        ["rules", "approve", "base-rule", "--repo", env.baseCheckout],
-      ],
-    );
-    const head = all.filter((c) => c.args[0] === "scan")[1]!;
-    const ref = head.args[head.args.indexOf("--rules-ref") + 1]!;
-    const git = (...args: string[]) => execFileSync("git", args, { cwd: env.checkout, encoding: "utf8" }).trim();
-    assert.deepEqual(JSON.parse(git("show", `${ref}:.rerail/packs.json`)).packs, [{ id: "complexity", version: "0.3.0" }, { path: "packs/team" }]);
-    // The kept pack is the base branch's: the commit has the base's packs/team, not the PR's rename.
-    assert.equal(git("rev-parse", `${ref}:packs/team`), git("rev-parse", `${env.baseSha}:packs/team`));
-    const result = JSON.parse(readFileSync(join(env.out, "results.json"), "utf8")) as { status: string };
-    assert.equal(result.status, "completed");
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
-});
-
-test("at a tag, both scans read the base branch's rules with the file rewritten, and the base's path packs are approved as without one", () => {
-  const { root, env, bin, log } = workspace({ packsFile: { packs: [{ id: "complexity", version: "0.1.8" }, { path: "packs/team" }] } });
-  try {
-    withFake(bin, log, () => scan({ ...env, packs: [], repoPacks: [], packTag: "next" }, NEXT), READS_FILE);
-    const all = calls(log);
-    assert.deepEqual(all.filter((c) => c.args[0] !== "scan").map((c) => c.args), [
-      ["rules", "approve", "@team/rerail-pack-team", "--repo", env.baseCheckout],
-      ["rules", "approve", "base-rule", "--repo", env.baseCheckout],
-    ]);
-    const [, head, mergeBase] = all.filter((c) => c.args[0] === "scan");
-    const ref = head!.args[head!.args.indexOf("--rules-ref") + 1]!;
-    assert.notEqual(ref, env.baseSha);
-    assert.deepEqual(mergeBase!.args.slice(5), ["--rules-ref", ref, "--json"]);
-    const git = (...args: string[]) => execFileSync("git", args, { cwd: env.checkout, encoding: "utf8" }).trim();
-    // On top of the base tip, differing from it in the packs file alone.
-    assert.equal(git("rev-parse", `${ref}^`), env.baseSha);
-    assert.equal(git("diff", "--name-only", env.baseSha, ref), ".rerail/packs.json");
-    assert.deepEqual(JSON.parse(git("show", `${ref}:.rerail/packs.json`)).packs, [
-      { id: "complexity", version: "0.2.0" },
-      { id: "@team/rerail-pack-team", version: "1.3.0" },
-    ]);
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
-});
-
-test("rerail_pack_tag must be a dist-tag, and can't be set with rerail_repo_packs", () => {
-  const base = { MODULE_MODE: "diff", MODULE_CHECKOUT: "c", MODULE_BASE_CHECKOUT: "b", MODULE_BASE_SHA: "s", MODULE_MERGE_BASE: "m", MODULE_HOME: "h", MODULE_OUT: "o" };
-  assert.equal(envFrom({ ...base, RERAIL_PACK_TAG: " next " }).packTag, "next");
-  assert.equal(envFrom(base).packTag, "");
-  for (const tag of ["0.2.0", "^0.2", "latest next"]) assert.throws(() => envFrom({ ...base, RERAIL_PACK_TAG: tag }), /is not an npm dist-tag/, tag);
-  assert.throws(() => envFrom({ ...base, RERAIL_PACK_TAG: "next", RERAIL_REPO_PACKS: "packs/team" }), /can't be set with rerail_repo_packs/);
 });
 
 test("repository mode scans the branch with its own rules and no merge-base scan", () => {
