@@ -1,19 +1,23 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
 const SCRIPT = new URL("../install.sh", import.meta.url).pathname;
+const RELEASE = new URL("../release.ts", import.meta.url).pathname;
 // Our own committed pin; the test of the default checks that it is an exact version.
 const pinFile = JSON.parse(readFileSync(new URL("../pin/package.json", import.meta.url), "utf8")) as { dependencies: Record<string, string> };
 const PIN = pinFile.dependencies["@neralabs/rerail"];
 
 /**
  * Runs modules/rerail/install.sh with fake curl, npm and rerail first on PATH. Each logs its arguments; curl also
- * logs the header file it was given and writes the --output file, or fails when FAKE_CURL_FAIL is set. With `pin`,
- * a copy of the script runs beside that as its pin/package.json.
+ * logs the header file it was given and writes the --output file, or fails when FAKE_CURL_FAIL is set. `npm view`
+ * prints FAKE_NPM_VIEW, or fails as npm does for a range with nothing in it with FAKE_NPM_NO_MATCH, or otherwise with
+ * FAKE_NPM_VIEW_FAIL. `rerail packs add <id>@canary` fails as npm does for a tag with no version for each id in
+ * FAKE_NO_CANARY, and every `rerail packs add` fails otherwise with FAKE_PACKS_FAIL. With `pin`, a copy of the script
+ * runs beside that as its pin/package.json.
  */
 function run(env: Record<string, string>, pin?: string) {
   const dir = mkdtempSync(join(tmpdir(), "install-rerail-"));
@@ -21,6 +25,8 @@ function run(env: Record<string, string>, pin?: string) {
   if (pin !== undefined) {
     mkdirSync(join(dir, "module", "pin"), { recursive: true });
     copyFileSync(SCRIPT, script);
+    copyFileSync(RELEASE, join(dir, "module", "release.ts"));
+    writeFileSync(join(dir, "module", "package.json"), JSON.stringify({ type: "module" }));
     writeFileSync(join(dir, "module", "pin", "package.json"), pin);
   }
   const log = join(dir, "calls.log");
@@ -39,8 +45,26 @@ while [ $# -gt 0 ]; do
   shift
 done`,
   );
-  fake("npm", `echo "npm-env \${RESULTS_SINK_TOKEN:-unset} \${RERAIL_PACKAGE_URL:-unset}" >> "${log}"`);
-  fake("rerail", "");
+  fake(
+    "npm",
+    `echo "npm-env \${RESULTS_SINK_TOKEN:-unset} \${RERAIL_PACKAGE_URL:-unset}" >> "${log}"
+if [ "$1" = view ]; then
+  if [ -n "\${FAKE_NPM_VIEW_FAIL:-}" ]; then echo "npm error code E500" >&2; exit 1; fi
+  if [ -n "\${FAKE_NPM_NO_MATCH:-}" ]; then echo '{"error":{"code":"E404","summary":"No match found for version x"}}'; exit 1; fi
+  printf '%s' "\${FAKE_NPM_VIEW:-}"; exit 0
+fi`,
+  );
+  fake(
+    "rerail",
+    `for id in \${FAKE_NO_CANARY:-}; do
+  if [ "$*" = "packs add $id@canary" ]; then
+    echo "npm error code ETARGET" >&2
+    echo "npm error notarget No matching version found for @neralabs/rerail-pack-$id@canary." >&2
+    exit 1
+  fi
+done
+if [ "$1" = packs ] && [ -n "\${FAKE_PACKS_FAIL:-}" ]; then echo "npm error code EACCES" >&2; exit 1; fi`,
+  );
   const res = spawnSync("bash", [script], {
     encoding: "utf8",
     env: { PATH: `${dir}:${process.env.PATH}`, RUNNER_TEMP: dir, ...env },
@@ -123,5 +147,94 @@ test("no package, and a pin that names no exact version, is an error", () => {
     assert.equal(status, 1, pin);
     assert.match(out, /pins no exact @neralabs\/rerail version/);
     assert.ok(!calls.some((c) => c.startsWith("npm ")));
+  }
+});
+
+test("rerail_pack_tag never moves Rerail: the pin, rerail_package or the secret decides", () => {
+  const pinned = run({ RERAIL_PACKS: "complexity", RERAIL_PACK_TAG: "canary", ...REMOTE });
+  assert.equal(pinned.status, 0, pinned.out);
+  assert.equal(pinned.calls[0], `npm install --global @neralabs/rerail@${PIN}`);
+  assert.ok(pinned.calls.filter((c) => c.startsWith("npm-env ")).every((c) => c === "npm-env unset unset"), "npm never sees sink secrets");
+  assert.equal(pinned.calls.at(-1), "rerail packs add complexity@canary");
+  const given = run({ RERAIL_PACKAGE: "@neralabs/rerail@0.2.7", RERAIL_PACKS: "complexity", RERAIL_PACK_TAG: "canary" });
+  assert.equal(given.status, 0, given.out);
+  assert.equal(given.calls[0], "npm install --global @neralabs/rerail@0.2.7");
+  assert.equal(given.calls.at(-1), "rerail packs add complexity@canary");
+  const secret = run({ RERAIL_PACKAGE_URL: "https://files.example/r.tgz", RERAIL_PACK_TAG: "next" });
+  assert.equal(secret.calls[0], "npm install --global https://files.example/r.tgz");
+});
+
+test("at canary, a pack with no version there is added at next; any other failure stops the install", () => {
+  const { status, calls, out } = run({ RERAIL_PACKS: "complexity typescript", RERAIL_PACK_TAG: "canary", FAKE_NO_CANARY: "typescript" });
+  assert.equal(status, 0, out);
+  assert.deepEqual(calls.filter((c) => c.startsWith("rerail packs")), ["rerail packs add complexity@canary", "rerail packs add typescript@canary", "rerail packs add typescript@next"]);
+  assert.match(out, /typescript has no version on npm's canary tag, so it is added at next/);
+  const failed = run({ RERAIL_PACKS: "complexity typescript", RERAIL_PACK_TAG: "canary", FAKE_PACKS_FAIL: "1" });
+  assert.equal(failed.status, 1);
+  assert.match(failed.out, /EACCES/);
+  assert.deepEqual(failed.calls.filter((c) => c.startsWith("rerail packs")), ["rerail packs add complexity@canary"]);
+  // Only canary falls back: at next, a pack with no version there fails the install.
+  const atNext = run({ RERAIL_PACKS: "typescript", RERAIL_PACK_TAG: "next", FAKE_PACKS_FAIL: "1" });
+  assert.equal(atNext.status, 1);
+  assert.deepEqual(atNext.calls.filter((c) => c.startsWith("rerail packs")), ["rerail packs add typescript@next"]);
+});
+
+/** Runs install.sh with `pin` and a base checkout whose `.rerail/rerail.json` is made by `make`. */
+function runWithBase(make: (base: string) => void, env: Record<string, string>, pin: string) {
+  const base = mkdtempSync(join(tmpdir(), "install-rerail-base-"));
+  try {
+    mkdirSync(join(base, ".rerail"));
+    make(base);
+    return run({ MODULE_BASE_CHECKOUT: base, ...env }, pin);
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
+}
+
+const manifest = (doc: unknown) => (base: string) => writeFileSync(join(base, ".rerail", "rerail.json"), typeof doc === "string" ? doc : JSON.stringify(doc));
+const PIN_030 = JSON.stringify({ dependencies: { "@neralabs/rerail": "0.3.0" } });
+const PIN_024 = JSON.stringify({ dependencies: { "@neralabs/rerail": "0.2.4" } });
+
+test("the base branch's .rerail/rerail.json: a pin npm has inside its core range installs as pinned", () => {
+  const { status, calls, out } = runWithBase(manifest({ core: ">=0.3.0", packs: ["later"] }), { FAKE_NPM_VIEW: '[\n  "0.3.0",\n  "0.4.0"\n]', ...REMOTE }, PIN_030);
+  assert.equal(status, 0, out);
+  assert.deepEqual(calls.filter((c) => c.startsWith("npm ")), ["npm view @neralabs/rerail@>=0.3.0 version --json", "npm install --global @neralabs/rerail@0.3.0"]);
+  assert.ok(calls.filter((c) => c.startsWith("npm-env ")).every((c) => c === "npm-env unset unset"), "npm view never sees sink secrets");
+  // No file asks npm nothing.
+  const none = runWithBase(() => {}, {}, PIN_030);
+  assert.equal(none.status, 0, none.out);
+  assert.deepEqual(none.calls.filter((c) => c.startsWith("npm ")), ["npm install --global @neralabs/rerail@0.3.0"]);
+});
+
+test("the base branch's .rerail/rerail.json: a pin outside its core range installs the range, and npm picks the release", () => {
+  const { status, calls, out } = runWithBase(manifest({ core: ">=0.3.0 <0.5.0" }), { FAKE_NPM_VIEW: '"0.3.0"' }, PIN_024);
+  assert.equal(status, 0, out);
+  assert.deepEqual(calls.filter((c) => c.startsWith("npm ")), ["npm view @neralabs/rerail@>=0.3.0 <0.5.0 version --json", "npm install --global @neralabs/rerail@>=0.3.0 <0.5.0"]);
+  assert.match(out, /needs Rerail >=0\.3\.0 <0\.5\.0, which the pinned 0\.2\.4 is outside/);
+});
+
+test("the base branch's .rerail/rerail.json: nothing npm has in the range, a failed lookup, or a bad file installs nothing", () => {
+  const empty = /::error::the base branch's \.rerail\/rerail\.json needs Rerail >=9\.0\.0, and npm has no @neralabs\/rerail release in that range/;
+  const cases: [(base: string) => void, Record<string, string>, RegExp][] = [
+    [manifest({ core: ">=9.0.0" }), { FAKE_NPM_NO_MATCH: "1" }, empty],
+    [manifest({ core: ">=9.0.0" }), { FAKE_NPM_VIEW: "" }, empty],
+    [manifest({ core: ">=0.3.0" }), { FAKE_NPM_VIEW_FAIL: "1" }, /E500/],
+    [(b) => symlinkSync(join(b, "elsewhere.json"), join(b, ".rerail", "rerail.json")), {}, /is a symbolic link/],
+    [(b) => (rmSync(join(b, ".rerail"), { recursive: true }), mkdirSync(join(b, "real")), symlinkSync(join(b, "real"), join(b, ".rerail"))), {}, /\.rerail on the base branch is a symbolic link/],
+    [(b) => mkdirSync(join(b, ".rerail", "rerail.json")), {}, /not a regular file/],
+    [manifest(`{"core": ">=0.3.0"}${" ".repeat(17 * 1024)}`), {}, /over 16 KiB/],
+    [manifest("{ core: 1"), {}, /is not JSON/],
+  ];
+  for (const doc of [[], { core: 3 }, {}, { core: "1".repeat(257) }]) cases.push([manifest(doc), {}, /must be \{ "core": "<semver range>" \}/]);
+  for (const core of ["", " ", "github:someone/rerail", "file:../rerail", "https://files.example/r.tgz", "0.3.0; true", "0.3.0\t1"]) {
+    cases.push([manifest({ core }), {}, /is not a semver range/]);
+  }
+  for (const [make, env, message] of cases) {
+    const { status, calls, out } = runWithBase(make, env, PIN_024);
+    assert.notEqual(status, 0, out);
+    assert.match(out, message);
+    assert.ok(!calls.some((c) => c.startsWith("npm install")), out);
+    // Only a range that passed the checks goes to npm.
+    assert.equal(calls.some((c) => c.startsWith("npm view")), Object.keys(env).length > 0, out);
   }
 });

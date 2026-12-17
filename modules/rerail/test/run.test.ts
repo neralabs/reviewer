@@ -109,9 +109,10 @@ const NO_APPROVAL = { FAKE_APPROVE_ERROR: "rerail: Unknown rules action: approve
 /**
  * A repository whose main has a pack and a rule, and a PR that renames the pack and adds its own pack and rule, laid
  * out as the modules job lays it out: checkout (the PR head), base-tip (a worktree at main), out/ and home/. With
- * `packsFile`, main has it as `.rerail/packs.json`, and the PR lists its own pack there too.
+ * `packsFile`, main has it as `.rerail/packs.json`, and the PR lists its own pack there too. With `teamPackage`, main's
+ * packs/team has that package.json.
  */
-function workspace({ script = FAKE_RERAIL, packsFile }: { script?: string; packsFile?: { packs: object[] } } = {}) {
+function workspace({ script = FAKE_RERAIL, packsFile, teamPackage }: { script?: string; packsFile?: { packs: object[] }; teamPackage?: object } = {}) {
   const root = mkdtempSync(join(tmpdir(), "rerail-module-"));
   const checkout = join(root, "pr");
   mkdirSync(checkout);
@@ -128,6 +129,7 @@ function workspace({ script = FAKE_RERAIL, packsFile }: { script?: string; packs
   const listing = (packs: object[]) => ({ ".rerail/packs.json": JSON.stringify({ schema: "rerail.packs/1", packs }) });
   git("init", "-q", "-b", "main");
   put({ "src/log.ts": "console.log(1)\n", ...pack("team"), ...rule("base-rule"), ...(packsFile ? listing(packsFile.packs) : {}) });
+  if (teamPackage) put({ "packs/team/package.json": JSON.stringify(teamPackage) });
   git("add", "-A");
   git("commit", "-qm", "base");
   const base = git("rev-parse", "HEAD");
@@ -396,7 +398,7 @@ test("any other refused approval still fails the module, with Rerail's message",
 /** What npm's `next` tag points at, for the packs the tests list; any other package or tag has no version there. */
 const NEXT: TagVersion = (name, tag) => (tag === "next" ? { "@neralabs/rerail-pack-complexity": "0.2.0", "@team/rerail-pack-team": "1.3.0" }[name] : undefined);
 
-test("at a tag, each listed pack runs at the tag's version, a path pack as its package, and a pack the tag lacks is left out", () => {
+test("at a tag, each listed pack runs at the tag's version, a path pack as its package; a pack the tag lacks is left out, a path pack kept", () => {
   const { root, env } = workspace({
     packsFile: {
       packs: [
@@ -407,7 +409,7 @@ test("at a tag, each listed pack runs at the tag's version, a path pack as its p
     },
   });
   try {
-    const { file, skipped } = packsAtTag(env.baseCheckout, "next", NEXT);
+    const { file, skipped, untagged } = packsAtTag(env.baseCheckout, "next", NEXT);
     assert.deepEqual(JSON.parse(file), {
       schema: "rerail.packs/1",
       packs: [
@@ -415,27 +417,102 @@ test("at a tag, each listed pack runs at the tag's version, a path pack as its p
         { id: "@team/rerail-pack-team", version: "1.3.0", folders: ["src"] },
       ],
     });
-    assert.deepEqual(skipped, ["@acme/rerail-pack-sql"]);
-    // A path pack npm has nothing of on the tag is left out too, named by its path and package.
-    assert.deepEqual(packsAtTag(env.baseCheckout, "beta", NEXT).skipped, ["@neralabs/rerail-pack-complexity", "packs/team (@team/rerail-pack-team)", "@acme/rerail-pack-sql"]);
+    assert.deepEqual([skipped, untagged], [["@acme/rerail-pack-sql"], []]);
+    // A path pack npm has nothing of on the tag stays as listed, to run from the base branch.
+    const beta = packsAtTag(env.baseCheckout, "beta", NEXT);
+    assert.deepEqual(JSON.parse(beta.file).packs, [{ path: "packs/team", folders: ["src"] }]);
+    assert.deepEqual([beta.skipped, beta.untagged], [["@neralabs/rerail-pack-complexity", "@acme/rerail-pack-sql"], ["packs/team (@team/rerail-pack-team)"]]);
     // A version npm answers that isn't exact never reaches the file.
     assert.throws(() => packsAtTag(env.baseCheckout, "next", () => "^1.0.0"), /is "\^1\.0\.0", which is not an exact version/);
-    // An unscoped name could be anyone's on npm, so a path pack under one is never swapped for it.
-    writeFileSync(join(env.baseCheckout, "packs", "team", "package.json"), JSON.stringify({ name: "rerail-pack-team" }));
-    const unscoped = packsAtTag(env.baseCheckout, "next", () => "1.0.0");
-    assert.deepEqual(JSON.parse(unscoped.file).packs.map((p: { id: string }) => p.id), ["complexity", "@acme/rerail-pack-sql"]);
-    assert.match(unscoped.skipped[0]!, /^packs\/team \(rerail-pack-team is not scoped/);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
 });
 
-test("at a tag, both scans read the base branch's rules with the file rewritten, and the base's path packs are not approved", () => {
+/** npm as Rerail publishes: the engine on canary, packs on next only. */
+const CANARY_TAGS: Record<string, Record<string, string>> = {
+  next: { "@neralabs/rerail-pack-complexity": "0.3.0", "@team/rerail-pack-team": "1.3.0" },
+  canary: { "@neralabs/rerail-pack-typescript": "0.3.1-canary.2" },
+};
+const CANARY: TagVersion = (name, tag) => CANARY_TAGS[tag]?.[name];
+
+test("at canary, a pack with no version there takes next's; another tag has no such fallback", () => {
+  const { root, env } = workspace({ packsFile: { packs: [{ id: "complexity", version: "0.2.0" }, { id: "typescript", version: "0.2.2" }, { path: "packs/team" }] } });
+  try {
+    const { file, skipped, kept } = packsAtTag(env.baseCheckout, "canary", CANARY);
+    assert.deepEqual(JSON.parse(file).packs, [
+      { id: "complexity", version: "0.3.0" },
+      { id: "typescript", version: "0.3.1-canary.2" },
+      { id: "@team/rerail-pack-team", version: "1.3.0" },
+    ]);
+    assert.deepEqual([skipped, kept], [[], []]);
+    assert.deepEqual(packsAtTag(env.baseCheckout, "beta", (name, tag) => (tag === "next" ? "1.0.0" : undefined)).skipped, ["@neralabs/rerail-pack-complexity", "@neralabs/rerail-pack-typescript"]);
+    // A public scoped path pack npm has on neither tag is kept, to run from the base branch.
+    const neither = packsAtTag(env.baseCheckout, "canary", () => undefined);
+    assert.deepEqual(JSON.parse(neither.file).packs, [{ path: "packs/team" }]);
+    assert.deepEqual(neither.untagged, ["packs/team (@team/rerail-pack-team)"]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("at a tag, a path pack the repository keeps for itself stays as listed: private, no package.json, or unscoped", () => {
+  const { root, env } = workspace({ packsFile: { packs: [{ id: "complexity", version: "0.2.0" }, { path: "packs/team", folders: ["src"] }] } });
+  const manifest = join(env.baseCheckout, "packs", "team", "package.json");
+  try {
+    for (const [why, write] of [
+      ["private", () => writeFileSync(manifest, JSON.stringify({ name: "@team/rerail-pack-team", private: true }))],
+      ["no package.json", () => rmSync(manifest)],
+      ["unscoped", () => writeFileSync(manifest, JSON.stringify({ name: "rerail-pack-team" }))],
+    ] as const) {
+      write();
+      // npm "has" every package, so only the pack's own package.json keeps it from being swapped for one.
+      const { file, skipped, kept } = packsAtTag(env.baseCheckout, "canary", () => "9.9.9");
+      assert.deepEqual(JSON.parse(file).packs, [{ id: "complexity", version: "9.9.9" }, { path: "packs/team", folders: ["src"] }], why);
+      assert.deepEqual([skipped, kept], [[], ["packs/team"]], why);
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("at canary, the scan keeps the base's path pack npm lacks, approves it, and runs the published packs at next's version", () => {
+  // The base branch's packs/team is public, but npm has no version of it on either tag.
+  const teamPackage = { name: "@team/rerail-pack-unpublished" };
+  const { root, env, bin, log } = workspace({ packsFile: { packs: [{ id: "complexity", version: "0.2.0" }, { path: "packs/team" }] }, teamPackage });
+  try {
+    withFake(bin, log, () => scan({ ...env, packs: [], repoPacks: [], packTag: "canary" }, CANARY), READS_FILE);
+    const all = calls(log);
+    // On a Rerail that approves rules, the kept pack is approved from the base checkout, as without a tag.
+    assert.deepEqual(
+      all.filter((c) => c.args[0] !== "scan").map((c) => c.args),
+      [
+        ["rules", "approve", "@team/rerail-pack-unpublished", "--repo", env.baseCheckout],
+        ["rules", "approve", "base-rule", "--repo", env.baseCheckout],
+      ],
+    );
+    const head = all.filter((c) => c.args[0] === "scan")[1]!;
+    const ref = head.args[head.args.indexOf("--rules-ref") + 1]!;
+    const git = (...args: string[]) => execFileSync("git", args, { cwd: env.checkout, encoding: "utf8" }).trim();
+    assert.deepEqual(JSON.parse(git("show", `${ref}:.rerail/packs.json`)).packs, [{ id: "complexity", version: "0.3.0" }, { path: "packs/team" }]);
+    // The kept pack is the base branch's: the commit has the base's packs/team, not the PR's rename.
+    assert.equal(git("rev-parse", `${ref}:packs/team`), git("rev-parse", `${env.baseSha}:packs/team`));
+    const result = JSON.parse(readFileSync(join(env.out, "results.json"), "utf8")) as { status: string };
+    assert.equal(result.status, "completed");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("at a tag, both scans read the base branch's rules with the file rewritten, and the base's path packs are approved as without one", () => {
   const { root, env, bin, log } = workspace({ packsFile: { packs: [{ id: "complexity", version: "0.1.8" }, { path: "packs/team" }] } });
   try {
     withFake(bin, log, () => scan({ ...env, packs: [], repoPacks: [], packTag: "next" }, NEXT), READS_FILE);
     const all = calls(log);
-    assert.deepEqual(all.filter((c) => c.args[0] !== "scan").map((c) => c.args), [["rules", "approve", "base-rule", "--repo", env.baseCheckout]]);
+    assert.deepEqual(all.filter((c) => c.args[0] !== "scan").map((c) => c.args), [
+      ["rules", "approve", "@team/rerail-pack-team", "--repo", env.baseCheckout],
+      ["rules", "approve", "base-rule", "--repo", env.baseCheckout],
+    ]);
     const [, head, mergeBase] = all.filter((c) => c.args[0] === "scan");
     const ref = head!.args[head!.args.indexOf("--rules-ref") + 1]!;
     assert.notEqual(ref, env.baseSha);

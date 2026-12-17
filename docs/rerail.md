@@ -36,7 +36,9 @@ sources:
 4. **The pinned release,** when `rerail_package` is empty: `@neralabs/rerail` at the exact version
    [modules/rerail/pin/package.json](../modules/rerail/pin/package.json) names. It is the release the module is tested
    with: CI installs it the same way, and Dependabot moves the pin, so a new Rerail reaches callers through a reviewer
-   release that passed with it.
+   release that passed with it. When the base branch's `.rerail/rerail.json` names a `core` semver range
+   (`{ "core": ">=0.3.0" }`) npm has the pin outside of, npm installs from that range instead, and a range with no
+   release in it fails the install.
 
 ## Which packs run
 
@@ -71,14 +73,15 @@ With a Rerail that doesn't read the file, the inputs decide even when the file e
 ## Packs at a dist-tag
 
 `rerail_pack_tag` runs every pack at the version an npm dist-tag points at, such as `next`, instead of the version
-named. Paired with `rerail_package: "@neralabs/rerail@next"`, the check runs only what npm serves on that tag: the
-engine and the packs together, never a pack the repository keeps but hasn't published.
+named. Paired with `rerail_package: "@neralabs/rerail@next"`, the check runs the engine and the packs on that tag
+together.
 
 - **`.rerail/packs.json` decides:** the module rewrites the base branch's file before the scans. Each published pack
   takes the version the tag points at. A `path` pack becomes the package its `package.json` names, at that tag, when
-  that name is scoped (`@scope/…`): only the scope's owner can publish under it, while an unscoped name could be
-  anyone's. Each keeps its `folders` and `config`. A pack with no version on the tag, never published to it, with no
-  `package.json` or an unscoped name, is left out, with a notice naming it. npm is asked from the module's own
+  that name is scoped (`@scope/…`) and not `"private": true`: only the scope's owner can publish under it, while an
+  unscoped name could be anyone's. Each keeps its `folders` and `config`. A published pack with no version on the tag
+  is left out, with a notice naming it. Any other `path` pack, or one the tag has no version of (with a notice), stays
+  as listed and runs from the base branch. npm is asked from the module's own
   folder, so an `.npmrc` in the change can't choose the registry. The rewritten file goes into a commit on top of the base tip,
   which differs from it in `.rerail/packs.json` alone, and both scans take that commit as `--rules-ref`. The rules in
   `.rerail/rules/` are still the base branch's.
