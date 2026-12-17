@@ -25,6 +25,7 @@ report="$MODULE_HOME/rerail-install.json"
 status=0
 npx --yes "@neralabs/rerail@$BOOTSTRAP" config install --repo "$MODULE_BASE_CHECKOUT" --prefix "$prefix" --json > "$report" || status=$?
 # The installer's report (rerail.install/1): what it resolved (rerail.resolve/1), its problems, and the binary.
+# shellcheck disable=SC2016 # ${…} is JavaScript template interpolation
 bin="$(node -e '
   const fs = require("node:fs");
   let doc;
