@@ -20,8 +20,10 @@ const RESOLVED = {
 };
 
 /**
- * Runs modules/rerail/install.sh with a fake npx first on PATH. npx logs its arguments and prints FAKE_REPORT, with
- * `__BIN__` in it replaced by the path of a fake installed rerail (which logs its own), and exits FAKE_EXIT (0).
+ * Runs modules/rerail/install.sh with a fake npx first on PATH. npx logs its arguments. At @canary, and at @latest
+ * unless FAKE_LATEST says otherwise, it prints FAKE_REPORT, with `__BIN__` in it replaced by the path of a fake
+ * installed rerail (which logs its own), and exits FAKE_EXIT (0). FAKE_LATEST makes @latest answer as a release
+ * without the installer does: `unknown` as 0.2.7 (no `config` command), `usage` as 0.3.2 (`config` without `install`).
  */
 function run(env: Record<string, string>) {
   const dir = mkdtempSync(join(tmpdir(), "install-rerail-"));
@@ -35,7 +37,17 @@ function run(env: Record<string, string>) {
     chmodSync(path, 0o755);
   };
   fake(installed, "rerail", "");
-  fake(join(dir, "npx"), "npx", `printf '%s' "\${FAKE_REPORT//__BIN__/${installed}}"; exit "\${FAKE_EXIT:-0}"`);
+  fake(
+    join(dir, "npx"),
+    "npx",
+    `if [ "$2" = @neralabs/rerail@latest ]; then
+  case "\${FAKE_LATEST:-}" in
+    unknown) printf 'rerail: Unknown command: config\\n\\nUsage:\\n  rerail setup\\n' >&2; exit 1 ;;
+    usage) printf 'rerail: Usage: rerail config check [--json] [--rules-ref <ref>] [--no-rules] | rerail config migrate\\n' >&2; exit 1 ;;
+  esac
+fi
+printf '%s' "\${FAKE_REPORT//__BIN__/${installed}}"; exit "\${FAKE_EXIT:-0}"`,
+  );
   const res = spawnSync("bash", [SCRIPT], {
     encoding: "utf8",
     env: { PATH: `${dir}:${process.env.PATH}`, MODULE_HOME: home, MODULE_BASE_CHECKOUT: "/base", ...env },
@@ -59,7 +71,7 @@ test("the bootstrap installs what the base branch's file resolves to, the binary
   const { status, out, calls, home, installed, linked } = run({ FAKE_REPORT: report(), RERAIL_PACKS: "rerail example/node" });
   assert.equal(status, 0, out);
   assert.deepEqual(calls, [
-    `npx --yes @neralabs/rerail@canary config install --repo /base --prefix ${home}/rerail-install --json`,
+    `npx --yes @neralabs/rerail@latest config install --repo /base --prefix ${home}/rerail-install --json`,
     "rerail --version",
     "rerail packs add rerail",
     "rerail packs add example/node",
@@ -68,10 +80,26 @@ test("the bootstrap installs what the base branch's file resolves to, the binary
   assert.match(out, /channel canary, core 0\.3\.3-canary\.4 \(range \^0\.3\.3-0\), packs @neralabs\/rerail-pack-react@0\.3\.3-canary\.2 \(canary\), @neralabs\/rerail-pack-python@0\.3\.0/);
 });
 
+test("while latest has no `config install`, canary's installer runs with the same arguments; a failure of latest's own never falls back", () => {
+  for (const latest of ["unknown", "usage"]) {
+    const { status, out, calls, home, linked, installed } = run({ FAKE_REPORT: report(), FAKE_LATEST: latest });
+    assert.equal(status, 0, out);
+    const args = `config install --repo /base --prefix ${home}/rerail-install --json`;
+    assert.deepEqual(calls.slice(0, 2), [`npx --yes @neralabs/rerail@latest ${args}`, `npx --yes @neralabs/rerail@canary ${args}`], latest);
+    assert.match(out, /@neralabs\/rerail@latest has no `rerail config install`, so canary's runs/);
+    assert.equal(linked, installed);
+  }
+  const problem = { file: ".rerail/rerail.json", message: "next names 0.3.4, which ^0.3.3-0 includes, but no python pack admits it" };
+  const failed = run({ FAKE_REPORT: report({ bin: null, problems: [problem] }), FAKE_EXIT: "1" });
+  assert.equal(failed.status, 1);
+  assert.deepEqual(failed.calls.map((c) => c.split(" ")[2]), ["@neralabs/rerail@latest"]);
+  assert.match(failed.out, /no python pack admits it/);
+});
+
 test("channel is the installer's default channel, and only latest, next or canary is taken", () => {
   const { status, out, calls, home } = run({ FAKE_REPORT: report(), RERAIL_CHANNEL: "next" });
   assert.equal(status, 0, out);
-  assert.equal(calls[0], `npx --yes @neralabs/rerail@canary config install --repo /base --prefix ${home}/rerail-install --channel next --json`);
+  assert.equal(calls[0], `npx --yes @neralabs/rerail@latest config install --repo /base --prefix ${home}/rerail-install --channel next --json`);
   for (const channel of ["0.3.3", "beta", "--ignore-scripts=false", "next canary"]) {
     const refused = run({ FAKE_REPORT: report(), RERAIL_CHANNEL: channel });
     assert.equal(refused.status, 1, channel);

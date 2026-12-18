@@ -35,7 +35,7 @@ exact Rerail would bypass the file.
 The module installs it with Rerail's own installer ([modules/rerail/install.sh](../modules/rerail/install.sh)):
 
 ```sh
-npx --yes @neralabs/rerail@canary config install --repo <base checkout> --prefix <module home>/rerail-install \
+npx --yes @neralabs/rerail@latest config install --repo <base checkout> --prefix <module home>/rerail-install \
   [--channel <channel>] --json
 ```
 
@@ -53,8 +53,11 @@ npx --yes @neralabs/rerail@canary config install --repo <base checkout> --prefix
   install resolved.
 
 The bootstrap, the `@neralabs/rerail` that runs the installer, only reads the file and installs; it never scans. It is
-taken at npm's `canary` tag until a release with `rerail config install` reaches `latest`, and at `latest` from then
-on. npx and npm run from the module's own folder, so an `.npmrc` in the change can't choose the registry.
+npm's `latest`. While `latest` has no `rerail config install` (a release before 0.3.3 answers `Unknown command:
+config`, or prints `config`'s usage without `install`), the same command runs from `canary` instead, so the bootstrap
+moves to `latest` by itself once `latest` has the installer. Any other failure of `latest`'s installer is the
+install's result, never a reason to try `canary`. npx and npm run from the module's own folder, so an `.npmrc` in the
+change can't choose the registry.
 
 ## Which packs run
 

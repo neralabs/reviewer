@@ -10,14 +10,10 @@
 #                        none (`--channel`); empty, Rerail's own default, latest. The file's channel always wins
 #   RERAIL_PACKS         space-separated rule pack ids, each added with `rerail packs add`
 #
-# The installer is `rerail config install` of the bootstrap release below, run once with npx: it reads the file,
+# The installer is `rerail config install` of the bootstrap (installer below), run once with npx: it reads the file,
 # resolves its channel to exact versions and installs them. The bootstrap only installs; the installed core scans.
 # It runs from here, the module's home, never from the change's checkout, whose .npmrc could choose the registry.
 set -euo pipefail
-
-# The bootstrap tag: `canary` until a release with `rerail config install` (0.3.3) reaches npm's `latest`, then
-# `latest` (docs/rerail.md, "Which Rerail runs").
-BOOTSTRAP=canary
 
 : "${MODULE_BASE_CHECKOUT:?must be a checkout of the base branch}"
 : "${MODULE_HOME:?must be the folder of the module}"
@@ -33,9 +29,28 @@ case "${RERAIL_CHANNEL:-}" in
     ;;
 esac
 
+# installer <arguments>: `rerail config install <arguments>` of npm's latest, its report in $report. While latest has
+# no installer (a release before 0.3.3 says `Unknown command: config`, or prints `config`'s usage without `install`),
+# canary's instead: so the bootstrap moves to latest by itself once latest has `config install`. Any other failure of
+# latest's run is the install's own result, never a reason to try canary.
+installer() {
+  local err status=0
+  err="$(mktemp)"
+  npx --yes @neralabs/rerail@latest config install "$@" > "$report" 2> "$err" || status=$?
+  if [ "$status" -ne 0 ] && [ ! -s "$report" ] &&
+    { grep -qx 'rerail: Unknown command: config' "$err" || grep '^rerail: Usage: rerail config ' "$err" | grep -qv 'config install'; }; then
+    rm -f "$err"
+    echo "Rerail module: @neralabs/rerail@latest has no \`rerail config install\`, so canary's runs"
+    npx --yes @neralabs/rerail@canary config install "$@" > "$report"
+    return
+  fi
+  cat "$err" >&2
+  rm -f "$err"
+  return "$status"
+}
+
 status=0
-npx --yes "@neralabs/rerail@$BOOTSTRAP" config install --repo "$MODULE_BASE_CHECKOUT" --prefix "$prefix" \
-  ${channel_arg[@]+"${channel_arg[@]}"} --json > "$report" || status=$?
+installer --repo "$MODULE_BASE_CHECKOUT" --prefix "$prefix" ${channel_arg[@]+"${channel_arg[@]}"} --json || status=$?
 # The installer's report (rerail.install/1): what it resolved (rerail.resolve/1), its problems, and the binary.
 # shellcheck disable=SC2016 # ${…} is JavaScript template interpolation
 bin="$(node -e '
