@@ -6,8 +6,8 @@
 #                        decides the core and the packs, as `rerail config resolve` reads it
 #   MODULE_HOME          the module's own folder: the install goes to $MODULE_HOME/rerail-install, and
 #                        $MODULE_HOME/bin/rerail links to the installed binary (run.sh puts that folder first on PATH)
-#   RERAIL_CHANNEL       the rerail_channel input: latest, next or canary, the channel for a configuration that names
-#                        none (`--default-channel`); empty, Rerail's own default, latest. The file's channel always wins
+#   RERAIL_CHANNEL       the channel input: latest, next or canary, the channel for a configuration that names
+#                        none (`--channel`); empty, Rerail's own default, latest. The file's channel always wins
 #   RERAIL_PACKS         space-separated rule pack ids, each added with `rerail packs add`
 #
 # The installer is `rerail config install` of the bootstrap release below, run once with npx: it reads the file,
@@ -23,19 +23,19 @@ BOOTSTRAP=canary
 : "${MODULE_HOME:?must be the folder of the module}"
 prefix="$MODULE_HOME/rerail-install"
 report="$MODULE_HOME/rerail-install.json"
-default_channel=()
+channel_arg=()
 case "${RERAIL_CHANNEL:-}" in
   "") ;;
-  latest | next | canary) default_channel=(--default-channel "$RERAIL_CHANNEL") ;;
+  latest | next | canary) channel_arg=(--channel "$RERAIL_CHANNEL") ;;
   *)
-    echo "::error::rerail_channel must be latest, next or canary"
+    echo "::error::channel must be latest, next or canary"
     exit 1
     ;;
 esac
 
 status=0
 npx --yes "@neralabs/rerail@$BOOTSTRAP" config install --repo "$MODULE_BASE_CHECKOUT" --prefix "$prefix" \
-  ${default_channel[@]+"${default_channel[@]}"} --json > "$report" || status=$?
+  ${channel_arg[@]+"${channel_arg[@]}"} --json > "$report" || status=$?
 # The installer's report (rerail.install/1): what it resolved (rerail.resolve/1), its problems, and the binary.
 # shellcheck disable=SC2016 # ${…} is JavaScript template interpolation
 bin="$(node -e '

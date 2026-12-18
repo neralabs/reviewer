@@ -81,7 +81,7 @@ caller, which could choose its own rule.
 | `reviewer_ref` | no | `main` | Ref of `neralabs/reviewer` to load the poster and the modules from. Keep it equal to the `@ref` in `uses:`. |
 | `modules` | yes | | Module ids, space-separated. Each gets its own check, named `<id> (<base branch>)`. |
 | `rule` | no | `no-new` | `no-new`, `not-more` or `zero` (above). |
-| `rerail_channel`, `rerail_packs`, `rerail_repo_packs` | no | `""` | The Rerail module's inputs, as in [rerail.md](rerail.md). Which Rerail runs is the base branch's `.rerail/rerail.json`'s to say; `rerail_channel` is the channel for a file that names none. |
+| `channel`, `rerail_packs`, `rerail_repo_packs` | no | `""` | The Rerail module's inputs, as in [rerail.md](rerail.md). Which Rerail runs is the base branch's `.rerail/rerail.json`'s to say; `channel` is the channel for a file that names none. |
 
 | Secret | Required | What it is |
 | --- | --- | --- |

@@ -60,7 +60,7 @@ jobs:
       # pass turns their new findings into recommendations; the first review never sees them.
       # modules: rerail
       # Which Rerail runs: the base branch's .rerail/rerail.json (docs/rerail.md).
-      # rerail_channel: "" # latest, next or canary, for a .rerail/rerail.json that names no channel; empty, latest
+      # channel: "" # latest, next or canary, for a .rerail/rerail.json that names no channel; empty, latest
       # rerail_packs: "" # pack ids; empty, the configuration's packs run; set, they replace them (docs/rerail.md)
       # rerail_repo_packs: "" # packs in this repo, paths from its root (from the base branch only); likewise
       # send_results: false # true sends module results to RESULTS_SINK_URL (docs/privacy.md)

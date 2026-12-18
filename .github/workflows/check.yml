@@ -37,7 +37,7 @@ on:
         required: false
         type: string
         default: no-new
-      rerail_channel:
+      channel:
         description: Rerail module. The channel (`latest`, `next` or `canary`) the base branch's `.rerail/rerail.json` resolves on when it names none, or when there is no such file. The file's own `channel` always wins; empty, `latest` (docs/rerail.md).
         required: false
         type: string
@@ -119,7 +119,7 @@ jobs:
         id: modules
         env:
           REVIEWER_MODULES: ${{ inputs.modules }}
-          RERAIL_CHANNEL: ${{ inputs.rerail_channel }}
+          RERAIL_CHANNEL: ${{ inputs.channel }}
           RERAIL_PACKS: ${{ inputs.rerail_packs }}
           RERAIL_REPO_PACKS: ${{ inputs.rerail_repo_packs }}
         run: node reviewer/poster/src/cli.ts modules
