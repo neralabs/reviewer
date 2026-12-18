@@ -36,6 +36,11 @@ A module lives in `modules/<id>/`: an id of lower-case letters, digits and `-`. 
 Module inputs reach `run.sh` as environment variables too. A module that needs a new caller input or secret adds it
 to `.github/workflows/review.yml`.
 
+Each module has a **25-minute process deadline**, including tool installation and every scan it needs. In diff mode
+Rerail scans both the head and the merge base; finishing the head scan alone is not enough to decide `no-new`.
+A timeout is a failed module, never a successful empty result. Programmatic `RunOptions.timeoutMs` overrides the
+process deadline; the workflows' 30-minute job deadline still bounds the complete job, including multiple modules.
+
 A module writes `$MODULE_OUT/results.json`:
 
 ```json

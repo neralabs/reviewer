@@ -206,7 +206,9 @@ function execute(id: string, target: ModuleTarget, opts: RunOptions, out: string
     MODULE_OUT: out,
     REVIEWER_HOME: resolve(opts.home),
   };
-  const run = spawnSync("bash", [script], { env, cwd: target.checkout, stdio: ["ignore", "inherit", "inherit"], timeout: opts.timeoutMs ?? 15 * 60_000 });
+  // A diff module may install its tools, scan the head, then scan the merge base. Keep room for all three under the
+  // workflows' 30-minute job budget, rather than timing out after a successful head scan but before its baseline.
+  const run = spawnSync("bash", [script], { env, cwd: target.checkout, stdio: ["ignore", "inherit", "inherit"], timeout: opts.timeoutMs ?? 25 * 60_000 });
   if (run.status !== 0) return failedResult(id, target.mode, run.error ? `run.sh: ${run.error.message}` : `run.sh exited ${run.status ?? run.signal}`);
   const resultsPath = join(out, "results.json");
   return existsSync(resultsPath) ? parseModuleResult(readFileSync(resultsPath, "utf8"), id, target.mode) : failedResult(id, target.mode, "run.sh wrote no results.json");

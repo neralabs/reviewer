@@ -63,6 +63,26 @@ test("modules run in diff mode against the base tip; a failing or unknown module
   }
 });
 
+test("a module that exceeds its explicit deadline fails closed instead of producing a successful empty check", () => {
+  const { work } = workspace();
+  try {
+    const home = join(work, "tools");
+    const slow = join(home, "modules", "slow");
+    mkdirSync(slow, { recursive: true });
+    // This integration test exercises spawnSync's native OS deadline: fake JS timers cannot advance the child or
+    // the parent's synchronous wait. The child stays alive until the 25 ms process deadline terminates it.
+    writeFileSync(join(slow, "run.sh"), "#!/usr/bin/env bash\nexec node -e 'setInterval(() => {}, 1000)'\n");
+    const [timedOut] = runModules(["slow"], moduleTarget(work, "diff", "main"), { home, work, timeoutMs: 25 });
+    assert.equal(timedOut!.status, "failed");
+    assert.match(timedOut!.error ?? "", /ETIMEDOUT/);
+    assert.deepEqual(timedOut!.checks, []);
+    assert.deepEqual(timedOut!.findings, []);
+    assert.equal(readModuleResults(work)[0]!.status, "failed");
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});
+
 test("in repository mode the branch is its own base and nothing is new", () => {
   const { work } = workspace();
   try {
