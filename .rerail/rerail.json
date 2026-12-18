@@ -1,3 +1,10 @@
 {
-  "core": ">=0.3.0"
+  "core": "^0.3.3-0",
+  "channel": "canary",
+  "packs": [
+    { "id": "complexity" },
+    { "id": "javascript" },
+    { "id": "typescript" },
+    { "path": "packs/reviewer" }
+  ]
 }

@@ -5,7 +5,7 @@ write to GitHub, what the model may do, which code is pure) and the layout its t
 file is the architecture they come from, as the code has it today; the second half is the rules.
 
 All 9 rules are code rules in Steer mode, and none matches anything on `main` today. The pack is private
-(`"private": true`): it is never published. `.rerail/packs.json` names it by path, so a scan of this repository runs
+(`"private": true`): it is never published. `.rerail/rerail.json` names it by path, so a scan of this repository runs
 it. To use it in your sessions, add it once from a checkout, then approve it after reading it:
 
 ```sh
@@ -106,8 +106,8 @@ input or secret, the `REVIEW.md` settings or the command syntax is breaking.
 ## Rule details
 
 Each rule is in Steer: it matches nothing on `main`, so every match it reports is new. A reviewer caller whose Rerail
-module runs the pack (through `.rerail/packs.json`, or `rerail_repo_packs: packs/reviewer` with a Rerail that doesn't
-read that file) maps Steer to the `warning` level, and a new warning there is a blocker.
+module runs the pack (through `.rerail/rerail.json`, or `rerail_repo_packs: packs/reviewer`) maps Steer to the
+`warning` level, and a new warning there is a blocker.
 
 ### `reviewer-github-writes-in-post`
 
