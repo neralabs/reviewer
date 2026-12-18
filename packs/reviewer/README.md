@@ -5,7 +5,7 @@ write to GitHub, what the model may do, which code is pure) and the layout its t
 file is the architecture they come from, as the code has it today; the second half is the rules.
 
 All 9 rules are code rules in Steer mode, and none matches anything on `main` today. The pack is private
-(`"private": true`): it is never published. `.rerail/packs.json` names it by path, so a scan of this repository runs
+(`"private": true`): it is never published. `.rerail/rerail.json` names it by path, so a scan of this repository runs
 it. To use it in your sessions, add it once from a checkout, then approve it after reading it:
 
 ```sh
@@ -56,7 +56,7 @@ built-ins: `modules/package.json` declares no dependencies.
 
 | Boundary | Where | Holds today |
 | --- | --- | --- |
-| Only the `GitHub` class talks to the GitHub API: no octokit, no `gh`, no `curl` to the API. | `poster/src/github.ts`, on `fetch` | Yes. The only other network calls are the results sink (`poster/src/sink.ts`, `modules/rerail/install.sh`) and package installs. |
+| Only the `GitHub` class talks to the GitHub API: no octokit, no `gh`, no `curl` to the API. | `poster/src/github.ts`, on `fetch` | Yes. The only other network calls are the results sink (`poster/src/sink.ts`) and package installs (`modules/rerail/install.sh`). |
 | Only `post`, `respond` and `check` write to GitHub (REST writes, GraphQL mutations), with the app token `APP_TOKEN`; every other command reads with the read-only `GITHUB_TOKEN`. | `poster/src/post.ts`, `poster/src/respond.ts`, `poster/src/check.ts`; `APP_TOKEN` is set in `review.yml` for the `post`, `respond` and `report-failure` jobs, and in `check.yml` for the `check` job, where it can write checks only | Yes. |
 | The job that reads untrusted pull request content holds no credential that can write. The model process holds no GitHub token, only the chosen provider's key. | `review.yml` (`review`, `rules-pass`, `modules`), `check.yml` (`scan`); `scripts/run-claude.sh` unsets the other provider's key | Yes. |
 | The model reads pull request content with read-only tools: no shell, no edits, no web, no MCP, nothing allowed without pre-approval. Subagents get `Read`, `Grep`, `Glob`. | `scripts/run-claude.sh` (`--restricted`, `--permission-mode dontAsk`, `--allowedTools`), the `ALLOWED_TOOLS` override in `review.yml`, `SUBAGENT_TOOLS` in `poster/src/agents.ts` | Yes. |
@@ -106,8 +106,8 @@ input or secret, the `REVIEW.md` settings or the command syntax is breaking.
 ## Rule details
 
 Each rule is in Steer: it matches nothing on `main`, so every match it reports is new. A reviewer caller whose Rerail
-module runs the pack (through `.rerail/packs.json`, or `rerail_repo_packs: packs/reviewer` with a Rerail that doesn't
-read that file) maps Steer to the `warning` level, and a new warning there is a blocker.
+module runs the pack (through `.rerail/rerail.json`, or `rerail_repo_packs: packs/reviewer`) maps Steer to the
+`warning` level, and a new warning there is a blocker.
 
 ### `reviewer-github-writes-in-post`
 

@@ -16,9 +16,8 @@
 #   post     GITHUB_TOKEN (read); a neralabs-reviewer token with pull-requests:write, contents:read
 #            and organization members:read (GitHub ignores an app's team review requests without it)
 #            on the calling repo.
-#   modules  GITHUB_TOKEN (contents: read) for the checkout. Each module's own inputs; for Rerail,
-#            RERAIL_PACKAGE_URL, and RESULTS_SINK_URL/TOKEN in its install only (rerail_package remote:<v>).
-#            No model key. Runs in parallel with review, which never sees its output.
+#   modules  GITHUB_TOKEN (contents: read) for the checkout. Each module's own inputs. No secret and no model key.
+#            Runs in parallel with review, which never sees its output.
 #   rules-pass  as review, with its own budget: GITHUB_TOKEN (read) to prepare, the model credential in the model
 #            step only. Reads only the review's findings and the modules' new findings.
 #   send     only RESULTS_SINK_URL and RESULTS_SINK_TOKEN, and only with send_results: the modules' results
@@ -107,23 +106,18 @@ on:
         required: false
         type: string
         default: "3"
-      rerail_package:
-        description: Rerail module. What `npm install --global` installs Rerail from (an npm spec or a tarball URL), or `remote:<version>` to download it from the results sink. Empty installs the Rerail release the reviewer pins and tests the module with (modules/rerail/pin/package.json). The secret RERAIL_PACKAGE_URL, when set, is used instead.
+      channel:
+        description: Rerail module. The channel (`latest`, `next` or `canary`) the base branch's `.rerail/rerail.json` resolves on when it names none, or when there is no such file. The file's own `channel` always wins; empty, `latest` (docs/rerail.md).
         required: false
         type: string
         default: ""
       rerail_packs:
-        description: Rerail module. Rule packs to check with besides `.rerail/rules/`, space-separated pack ids. When the base branch has `.rerail/packs.json`, its packs run while this and rerail_repo_packs are both empty; set, they replace the file's packs (an experimental pack scan, which needs a Rerail release with neralabs/rerail#829).
+        description: Rerail module. Rule packs to check with besides `.rerail/rules/`, space-separated pack ids. While this and rerail_repo_packs are both empty, the packs the base branch's `.rerail/rerail.json` declares run; set, they replace those packs (an experimental pack scan; docs/rerail.md).
         required: false
         type: string
         default: ""
       rerail_repo_packs:
-        description: Rerail module. Rule packs that live in this repository, space-separated paths from its root (e.g. `packs/team`), taken from the base branch only and approved there. When the base branch has `.rerail/packs.json`, its packs run while this and rerail_packs are both empty; set, they replace the file's packs (an experimental pack scan, which needs a Rerail release with neralabs/rerail#829).
-        required: false
-        type: string
-        default: ""
-      rerail_pack_tag:
-        description: Rerail module. An npm dist-tag, such as `next`, that every pack runs at instead of the version named. With the base branch's `.rerail/packs.json` deciding, each pack it lists runs at the version that tag points at, a `path` pack as the scoped package its package.json names, keeping its folders and config; a pack with no version on the tag is left out, with a notice, and a `path` pack runs from the base branch. Each pack in rerail_packs is added at the tag. Not with rerail_repo_packs (docs/rerail.md).
+        description: Rerail module. Rule packs that live in this repository, space-separated paths from its root (e.g. `packs/team`), taken from the base branch only. While this and rerail_packs are both empty, the packs the base branch's `.rerail/rerail.json` declares run; set, they replace those packs (an experimental pack scan; docs/rerail.md).
         required: false
         type: string
         default: ""
@@ -141,9 +135,6 @@ on:
         required: false
       REVIEWER_BEDROCK_API_KEY:
         description: Amazon Bedrock API key (provider bedrock), used only on runs Dependabot started, which get no OIDC role. Store it as a Dependabot secret.
-        required: false
-      RERAIL_PACKAGE_URL:
-        description: Rerail module. Where to install Rerail from, when it must not appear in a public file. Overrides rerail_package.
         required: false
       RESULTS_SINK_URL:
         description: Base URL of the results sink (send_results). A secret, so no endpoint sits in the caller file.
@@ -277,14 +268,9 @@ jobs:
         id: modules
         env:
           REVIEWER_MODULES: ${{ inputs.modules }}
-          RERAIL_PACKAGE: ${{ inputs.rerail_package }}
-          RERAIL_PACKAGE_URL: ${{ secrets.RERAIL_PACKAGE_URL }}
+          RERAIL_CHANNEL: ${{ inputs.channel }}
           RERAIL_PACKS: ${{ inputs.rerail_packs }}
           RERAIL_REPO_PACKS: ${{ inputs.rerail_repo_packs }}
-          RERAIL_PACK_TAG: ${{ inputs.rerail_pack_tag }}
-          # Only to download Rerail for rerail_package remote:<version>; the module drops them after its install.
-          RESULTS_SINK_URL: ${{ startsWith(inputs.rerail_package, 'remote:') && secrets.RESULTS_SINK_URL || '' }}
-          RESULTS_SINK_TOKEN: ${{ startsWith(inputs.rerail_package, 'remote:') && secrets.RESULTS_SINK_TOKEN || '' }}
         run: node reviewer/poster/src/cli.ts modules
 
       - name: Hand the results on

@@ -59,10 +59,10 @@ jobs:
       # Modules (optional, docs/modules.md): deterministic checks beside the review. A second, smaller rules
       # pass turns their new findings into recommendations; the first review never sees them.
       # modules: rerail
-      # rerail_package: "@neralabs/rerail@<version>" # optional; left out, the Rerail release the reviewer pins
-      # rerail_packs: "" # pack ids; empty, .rerail/packs.json decides; set, they replace its packs (docs/rerail.md)
-      # rerail_repo_packs: "" # packs in this repo, paths from its root (approved from the base branch only); likewise
-      # rerail_pack_tag: "" # npm dist-tag, e.g. next: every pack at the version it points at (docs/rerail.md)
+      # Which Rerail runs: the base branch's .rerail/rerail.json (docs/rerail.md).
+      # channel: "" # latest, next or canary, for a .rerail/rerail.json that names no channel; empty, latest
+      # rerail_packs: "" # pack ids; empty, the configuration's packs run; set, they replace them (docs/rerail.md)
+      # rerail_repo_packs: "" # packs in this repo, paths from its root (from the base branch only); likewise
       # send_results: false # true sends module results to RESULTS_SINK_URL (docs/privacy.md)
     # Name each secret instead of `secrets: inherit`, which would hand the reviewer every secret this
     # repo can see.

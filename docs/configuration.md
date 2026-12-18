@@ -25,10 +25,9 @@ Passed under `with:` in the caller.
 | `large_pr_lines` | no | `50000` | Changed lines, excluding generated files, above which a review is summary-only unless someone asks for `review full`. `largePrLines` in `REVIEW.md` overrides it. |
 | `modules` | no | `""` | Deterministic checks to run beside the review, space-separated module ids ([modules.md](modules.md)), e.g. `rerail`. With modules, a `schedule` or `workflow_dispatch` trigger in the caller runs them over the whole branch. |
 | `rules_pass_budget_usd` | no | `"3"` | Spend cap for the rules pass, the second model step over the modules' new findings. |
-| `rerail_package` | no | `""` | What to install Rerail from: an npm spec, a tarball URL, or `remote:<version>` from the results sink. Empty installs the release the reviewer pins and tests with, in `modules/rerail/pin/package.json` ([rerail.md](rerail.md)). |
-| `rerail_packs` | no | `""` | Rerail's own rule packs, space-separated ids. When the base branch has `.rerail/packs.json`, its packs run while both pack inputs are empty; set, these replace them ([rerail.md](rerail.md#which-packs-run)). |
-| `rerail_repo_packs` | no | `""` | Rule packs in the repository, space-separated paths from its root. Taken from the base branch only and approved there. Like `rerail_packs`, set beside `.rerail/packs.json` it replaces the file's packs. |
-| `rerail_pack_tag` | no | `""` | An npm dist-tag, such as `next`: every pack runs at the version it points at, and a pack with no version there is left out, but a `path` pack runs from the base branch. Not with `rerail_repo_packs` ([rerail.md](rerail.md#packs-at-a-dist-tag)). |
+| `channel` | no | `""` | `latest`, `next` or `canary`: the channel the base branch's `.rerail/rerail.json` resolves on when it names none, or when there is no such file. The file's own `channel` always wins; empty, `latest` ([rerail.md](rerail.md#which-rerail-runs)). |
+| `rerail_packs` | no | `""` | Rerail's own rule packs, space-separated ids. While both pack inputs are empty, the packs the base branch's configuration declares run; set, these replace them ([rerail.md](rerail.md#which-packs-run)). Which Rerail runs is the base branch's `.rerail/rerail.json`'s to say ([rerail.md](rerail.md#which-rerail-runs)). |
+| `rerail_repo_packs` | no | `""` | Rule packs in the repository, space-separated paths from its root. Taken from the base branch only. Like `rerail_packs`, set, it replaces the configuration's packs. |
 | `send_results` | no | `false` | Send the modules' results to the results sink ([modules.md](modules.md#the-results-sink), [privacy.md](privacy.md)). |
 | `claude_code_version` | no | pinned in `review.yml` | Version of `@anthropic-ai/claude-code` to install. Change it only together with a reviewer release that was tested with it. |
 
@@ -55,8 +54,7 @@ Passed by name under `secrets:` in the caller. Don't use `secrets: inherit`: it 
 | `REVIEWER_APP_PRIVATE_KEY` | yes | Private key of the GitHub App. |
 | `REVIEWER_ANTHROPIC_API_KEY` | with `anthropic` | Claude API key. Reaches the Claude Code step as `ANTHROPIC_API_KEY`. |
 | `REVIEWER_BEDROCK_API_KEY` | with `bedrock` and Dependabot reviews | Amazon Bedrock API key, for runs Dependabot started, which get no OIDC role. Store it as a Dependabot secret. Reaches the Claude Code step as `AWS_BEARER_TOKEN_BEDROCK`, and only on those runs. |
-| `RERAIL_PACKAGE_URL` | no | Rerail module: where to install Rerail from, when that URL must not appear in a public file. Overrides `rerail_package`. |
-| `RESULTS_SINK_URL`, `RESULTS_SINK_TOKEN` | with `send_results`, or `rerail_package: remote:<version>` | The results sink and its token. They reach the `send` job, and for `remote:<version>` the Rerail module's install. |
+| `RESULTS_SINK_URL`, `RESULTS_SINK_TOKEN` | with `send_results` | The results sink and its token. They reach the `send` job only. |
 
 Only the chosen provider's credential reaches the step. The step fails with a clear error if the provider, credential and region don't match.
 
