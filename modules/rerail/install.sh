@@ -65,7 +65,8 @@ bin="$(node -e '
   for (const p of doc.problems ?? []) console.log(`::error::Rerail module: ${p.file ? `${p.file}: ` : ""}${p.message}`);
   if (process.argv[2] !== "0" || doc.schema !== "rerail.install/1" || typeof doc.bin !== "string") process.exit(1);
   const { channel, core, packs } = doc.resolve;
-  const listed = packs.map((p) => `${p.packageName}@${p.version}${p.pinned ? "" : ` (${channel})`}`);
+  // `from`: the tag the version came from, which the channel ladder may take below the channel.
+  const listed = packs.map((p) => `${p.packageName}@${p.version}${p.pinned ? "" : ` (${p.from ?? channel})`}`);
   process.stderr.write(`Rerail module: channel ${channel}, core ${core.version} (range ${core.range ?? "none"})${listed.length ? `, packs ${listed.join(", ")}` : ""}\n`);
   console.log(doc.bin);
 ' "$report" "$status")" || { printf '%s\n' "$bin"; exit 1; }

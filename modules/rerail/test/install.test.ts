@@ -11,10 +11,11 @@ const SCRIPT = new URL("../install.sh", import.meta.url).pathname;
 const RESOLVED = {
   schema: "rerail.resolve/1",
   channel: "canary",
-  core: { range: "^0.3.3-0", version: "0.3.3-canary.4" },
+  core: { range: "^0.3.3-0", version: "0.3.3-canary.4", from: "canary" },
   packs: [
-    { id: "react", packageName: "@neralabs/rerail-pack-react", version: "0.3.3-canary.2", pinned: false },
-    { id: "python", packageName: "@neralabs/rerail-pack-python", version: "0.3.0", pinned: true },
+    { id: "react", packageName: "@neralabs/rerail-pack-react", version: "0.3.3-canary.2", pinned: false, from: "canary" },
+    { id: "pytest", packageName: "@neralabs/rerail-pack-pytest", version: "0.3.1", pinned: false, from: "next" },
+    { id: "python", packageName: "@neralabs/rerail-pack-python", version: "0.3.0", pinned: true, from: null },
   ],
   problems: [],
 };
@@ -77,7 +78,11 @@ test("the bootstrap installs what the base branch's file resolves to, the binary
     "rerail packs add example/node",
   ]);
   assert.equal(linked, installed);
-  assert.match(out, /channel canary, core 0\.3\.3-canary\.4 \(range \^0\.3\.3-0\), packs @neralabs\/rerail-pack-react@0\.3\.3-canary\.2 \(canary\), @neralabs\/rerail-pack-python@0\.3\.0/);
+  // A pack the channel ladder took from a lower tag is logged with that tag.
+  assert.match(
+    out,
+    /channel canary, core 0\.3\.3-canary\.4 \(range \^0\.3\.3-0\), packs @neralabs\/rerail-pack-react@0\.3\.3-canary\.2 \(canary\), @neralabs\/rerail-pack-pytest@0\.3\.1 \(next\), @neralabs\/rerail-pack-python@0\.3\.0\n/,
+  );
 });
 
 test("while latest has no `config install`, canary's installer runs with the same arguments; a failure of latest's own never falls back", () => {
