@@ -40,9 +40,9 @@ npx --yes @neralabs/rerail@latest config install --repo <base checkout> --prefix
 ```
 
 - The installer resolves the channel to exact versions, as every other Rerail consumer does: the core at the
-  channel's version, which must be inside `core`; each pack without a `version` at the channel's version whose own
-  core range admits that core. A pack with a `version` stays at it. A channel whose version `core` excludes is a
-  problem, not a fallback.
+  channel's version, which must be inside `core`; each pack without a `version` at the channel's version, which must
+  admit that core. A package with no version on the channel takes the next tag down (`canary`, then `next`, then
+  `latest`). A pack with a `version` stays at it. A version that doesn't fit is a problem, not a reason to look further.
 - It installs those versions, prints what it resolved (`rerail.install/1`), and the module logs the channel, the core
   and each pack. The scans run the installed core.
 - A file the installer refuses, a range with no release in it, or npm out of reach fails the module, with the
